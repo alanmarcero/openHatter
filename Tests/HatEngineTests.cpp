@@ -235,7 +235,7 @@ TEST_CASE("HatEngine caches one Beat4Auto preview for an enabled roll", "[core][
     float* rollChannels[2] = { rollLeft.data(), rollRight.data() };
     engine.process(settings, transport, {}, rollChannels, 2, static_cast<int>(rollLeft.size()));
 
-    REQUIRE(engine.triggerSerial() == 2);
+    REQUIRE(engine.triggerSerial() == 3); // MIDI hit, destination step, and next 1/32 step.
     REQUIRE(engine.reversePreviewRenderCount() == 1);
     REQUIRE(engine.isReversing());
     REQUIRE(engine.reverseCallbackWorkUnits() > previewWork);
@@ -313,6 +313,32 @@ TEST_CASE("HatEngine resumes a paused roll at the next host grid step", "[core][
     right.assign(128, 0.0f);
     engine.process(settings, transport, {}, channels, 2, 128);
     REQUIRE(engine.triggerSerial() == 1);
+}
+
+TEST_CASE("HatEngine plays the destination grid step after a seek", "[core][engine][performance]") {
+    HatEngine engine;
+    engine.prepare(48000.0);
+    EngineSettings settings;
+    settings.rollEnabled = true;
+    Transport transport;
+    transport.bpm = 120.0;
+    transport.ppqPosition = 0.0;
+    const std::array<MidiTrigger, 1> trigger{{{ .sampleOffset = 0, .noteNumber = 46 }}};
+    std::array<float, 1> left{}, right{};
+    float* channels[]{left.data(), right.data()};
+    engine.process(settings, transport, trigger, channels, 2, 1);
+
+    transport.ppqPosition = 348.0;
+    engine.process(settings, transport, {}, channels, 2, 1);
+    REQUIRE(engine.triggerSerial() == 2);
+
+    transport.ppqPosition = 348.125;
+    engine.process(settings, transport, {}, channels, 2, 1);
+    REQUIRE(engine.triggerSerial() == 2);
+
+    transport.ppqPosition = 348.0;
+    engine.process(settings, transport, {}, channels, 2, 1);
+    REQUIRE(engine.triggerSerial() == 3);
 }
 
 TEST_CASE("HatEngine routes each generated layer to its dedicated output buffers", "[core][engine][outputs]") {

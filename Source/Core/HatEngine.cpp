@@ -227,6 +227,7 @@ void HatEngine::reset() noexcept {
     rollActive_ = false;
     rollFullAdsrActive_ = false;
     nextRollPpq_ = 0.0;
+    rollStepPpq_ = 0.0;
     rollTransportWasPlaying_ = false;
     currentPeak_ = 0.0f;
     currentBeatPhase_ = 0.0f;
@@ -340,18 +341,25 @@ void HatEngine::process(
         return;
     }
 
-    double ppq = transport.ppqPosition.value_or(fallbackPpq_);
-    const double ppqPerSample = (transport.bpm / 60.0) / sampleRate_;
+    const bool hasHostPosition = transport.ppqPosition && std::isfinite(*transport.ppqPosition);
+    double ppq = hasHostPosition ? *transport.ppqPosition : fallbackPpq_;
+    double bpm = transport.bpm;
+    if (!std::isfinite(bpm) || bpm <= 0.0) bpm = 138.0;
+    const double ppqPerSample = (bpm / 60.0) / sampleRate_;
+    const double halfSamplePpq = ppqPerSample * 0.5;
     const double beatsPerBar = transport.beatsPerBar > 0.0 ? transport.beatsPerBar : 4.0;
     constexpr std::array<double, 3> rollStepLengths { 0.5, 0.25, 0.125 };
     const int divisionIndex = std::clamp(settings.rollDivision, 0, 2);
     const double rollStepPpq = rollStepLengths[static_cast<size_t>(divisionIndex)];
     if (!settings.rollEnabled)
         rollActive_ = false;
-    if (rollActive_ && transport.isPlaying && !rollTransportWasPlaying_)
-        nextRollPpq_ = (std::floor(ppq / rollStepPpq) + 1.0) * rollStepPpq;
-    if (transport.ppqPosition && std::abs(*transport.ppqPosition - fallbackPpq_) > 0.5 && rollActive_)
-        nextRollPpq_ = (std::floor(ppq / rollStepPpq) + 1.0) * rollStepPpq;
+
+    const bool hostSeek = hasHostPosition && std::abs(ppq - fallbackPpq_) > 2.0 * ppqPerSample;
+    if (rollActive_ && transport.isPlaying
+        && (hostSeek || !rollTransportWasPlaying_ || rollStepPpq_ != rollStepPpq)) {
+        nextRollPpq_ = std::ceil((ppq - halfSamplePpq) / rollStepPpq) * rollStepPpq;
+    }
+    rollStepPpq_ = rollStepPpq;
     rollTransportWasPlaying_ = transport.isPlaying;
 
     int triggerIdx = 0;
@@ -391,7 +399,7 @@ void HatEngine::process(
                 triggerSettings.synth.fullAdsrEnabled = false;
                 triggerSettings.rollEnabled = false;
             }
-            triggerHat(triggerSettings, ppq, transport.bpm, beatsPerBar,
+            triggerHat(triggerSettings, ppq, bpm, beatsPerBar,
                        trig.velocity, trig.noteNumber, trig.midiChannel, trig.audition, true);
             if (!trig.audition && settings.rollEnabled) {
                 rollActive_ = true;
@@ -399,18 +407,15 @@ void HatEngine::process(
                 rollMidiChannel_ = trig.midiChannel;
                 rollFullAdsrActive_ = settings.synth.fullAdsrEnabled;
                 rollVelocity_ = trig.velocity;
-                nextRollPpq_ = (std::floor(ppq / rollStepPpq) + 1.0) * rollStepPpq;
+                nextRollPpq_ = (std::floor((ppq + halfSamplePpq) / rollStepPpq) + 1.0) * rollStepPpq;
             }
         }
 
-        if (rollActive_ && settings.rollEnabled && transport.isPlaying) {
-            int catchupSteps = 0;
-            while (ppq + 1.0e-10 >= nextRollPpq_ && catchupSteps++ < 8) {
-                triggerHat(settings, ppq, transport.bpm, beatsPerBar,
-                           rollVelocity_, rollNoteNumber_, rollMidiChannel_, false, false);
-                rollFullAdsrActive_ = settings.synth.fullAdsrEnabled;
-                nextRollPpq_ += rollStepPpq;
-            }
+        if (rollActive_ && transport.isPlaying && ppq + halfSamplePpq >= nextRollPpq_) {
+            triggerHat(settings, ppq, bpm, beatsPerBar,
+                       rollVelocity_, rollNoteNumber_, rollMidiChannel_, false, false);
+            rollFullAdsrActive_ = settings.synth.fullAdsrEnabled;
+            nextRollPpq_ += rollStepPpq;
         }
 
         const float masterGain = outputGain * ccVolume_;

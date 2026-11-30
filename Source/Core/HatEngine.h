@@ -170,6 +170,7 @@ private:
     bool rollFullAdsrActive_ = false;
     float rollVelocity_ = 1.0f;
     double nextRollPpq_ = 0.0;
+    double rollStepPpq_ = 0.0;
     bool rollTransportWasPlaying_ = false;
 
     // Performance CCs
