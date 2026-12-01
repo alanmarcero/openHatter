@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <limits>
@@ -26,6 +27,57 @@ public:
             byRaw_.emplace(raw, entry.get());
             entries_.push_back(std::move(entry));
         }
+        for (const auto& [id, title] : std::array<std::pair<const char*, const char*>, 27>{{
+            {"preview", "Preview hat"}, {"previous", "Previous preset"}, {"next", "Next preset"},
+            {"undo", "Undo"}, {"redo", "Redo"}, {"slotA", "Slot A"}, {"slotB", "Slot B"},
+            {"copyA", "Copy A to B"}, {"copyB", "Copy B to A"}, {"presets", "Preset browser"},
+            {"favorites", "Favorites"}, {"save", "Save preset"}, {"rename", "Rename preset"}, {"delete", "Delete preset"},
+            {"export", "Export WAV"}, {"pageHat", "Hat page"}, {"pageLayers", "Layers page"},
+            {"pagePattern", "Pattern page"}, {"pageEffects", "Effects page"}, {"advanced", "Advanced controls"},
+            {"section:Articulation", "Lock articulation"}, {"section:Air", "Lock air"},
+            {"section:Envelope", "Lock envelope"}, {"section:Exciter", "Lock exciter"},
+            {"section:Dynamics", "Lock dynamics"}, {"section:Space", "Lock space"}, {"section:Output", "Lock output"}
+        }}) {
+            auto action = std::make_unique<Action>();
+            action->id = id;
+            action->title = title;
+            actions_.push_back(std::move(action));
+        }
+    }
+
+    void assignActionCc(juce::StringRef id, int cc) noexcept {
+        if (auto* action = findAction(id)) {
+            action->cc.store(std::clamp(cc, -1, 127));
+            action->pressed.store(false);
+        }
+    }
+    int actionAssignment(juce::StringRef id) const noexcept {
+        if (auto* action = findAction(id)) return action->cc.load();
+        return -1;
+    }
+    bool hasAction(juce::StringRef id) const noexcept { return findAction(id) != nullptr; }
+    bool takePreview() noexcept { return previewPending_.exchange(false); }
+    bool popAction(juce::String& id) noexcept {
+        const auto read = actionRead_.load(std::memory_order_relaxed);
+        if (read == actionWrite_.load(std::memory_order_acquire)) return false;
+        id = actions_[actionQueue_[read % actionQueue_.size()]]->id;
+        actionRead_.store(read + 1, std::memory_order_release);
+        return true;
+    }
+    void showActionMenu(juce::String id, juce::Component& anchor) {
+        if (findAction(id) == nullptr) return;
+        juce::PopupMenu menu;
+        const int selected = actionAssignment(id);
+        menu.addItem(1, "Unassigned", true, selected < 0);
+        for (int cc = 0; cc < 128; ++cc) menu.addItem(cc + 2, "CC " + juce::String(cc), true, selected == cc);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
+            [this, id, safe = juce::Component::SafePointer<juce::Component>(&anchor)](int result) {
+                if (safe == nullptr || result < 1 || result > 129) return;
+                const int cc = result - 2;
+                if (actionAssignment(id) == cc) return;
+                assignActionCc(id, cc);
+                processor_.updateHostDisplay(juce::AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+            });
     }
 
     float valueFor(const std::atomic<float>* raw) const noexcept {
@@ -66,6 +118,8 @@ public:
         if (cc < 0 || cc > 127) return false;
         return std::any_of(entries_.begin(), entries_.end(), [cc](const auto& entry) {
             return entry->binding.load().cc == cc;
+        }) || std::any_of(actions_.begin(), actions_.end(), [cc](const auto& action) {
+            return action->cc.load(std::memory_order_relaxed) == cc;
         });
     }
 
@@ -79,6 +133,19 @@ public:
             const float mapped = entry->parameter.convertFrom0to1(normalized);
             if (entry->binding.compare_exchange_strong(binding, { cc, mapped }))
                 applied = true;
+        }
+        for (size_t index = 0; index < actions_.size(); ++index) {
+            auto& action = *actions_[index];
+            if (action.cc.load(std::memory_order_relaxed) != cc) continue;
+            const bool high = value >= 64;
+            const bool wasHigh = action.pressed.exchange(high, std::memory_order_relaxed);
+            if (!high || wasHigh) continue;
+            applied = true;
+            if (index == 0) { previewPending_.store(true); continue; }
+            const auto write = actionWrite_.load(std::memory_order_relaxed);
+            if (write - actionRead_.load(std::memory_order_acquire) >= actionQueue_.size()) continue;
+            actionQueue_[write % actionQueue_.size()] = static_cast<unsigned>(index);
+            actionWrite_.store(write + 1, std::memory_order_release);
         }
         return applied;
     }
@@ -105,6 +172,14 @@ public:
             mapping.setProperty("cc", cc, nullptr);
             mappings.appendChild(mapping, nullptr);
         }
+        for (const auto& action : actions_) {
+            const int cc = action->cc.load();
+            if (cc < 0) continue;
+            juce::ValueTree mapping("Action");
+            mapping.setProperty("id", action->id, nullptr);
+            mapping.setProperty("cc", cc, nullptr);
+            mappings.appendChild(mapping, nullptr);
+        }
         if (mappings.getNumChildren() != 0)
             state.appendChild(mappings, nullptr);
     }
@@ -112,11 +187,18 @@ public:
     void restoreState(const juce::ValueTree& state) {
         for (const auto& entry : entries_)
             entry->binding.store({ -1, kUnsetValue });
+        for (const auto& action : actions_) { action->cc.store(-1); action->pressed.store(false); }
         for (const auto& mapping : state.getChildWithName("MidiCcMappings")) {
-            if (!mapping.hasType("Mapping")) continue;
+            const bool isAction = mapping.hasType("Action");
+            if (!isAction && !mapping.hasType("Mapping")) continue;
             const int cc = mapping.getProperty("cc", -1);
             if (cc < 0 || cc > 127) continue;
-            assignCc(mapping.getProperty("id").toString(), cc);
+            const auto id = mapping.getProperty("id").toString();
+            if (isAction) {
+                assignActionCc(id, cc);
+                continue;
+            }
+            assignCc(id, cc);
         }
     }
 
@@ -158,14 +240,38 @@ public:
             if (cc >= 0) label += " (CC " + juce::String(cc) + ")";
             menu.addItem(option++, label);
         }
+        juce::PopupMenu actions;
+        for (size_t index = 0; index < actions_.size(); ++index) {
+            auto label = actions_[index]->title;
+            const int cc = actions_[index]->cc.load();
+            if (cc >= 0) label += " (CC " + juce::String(cc) + ")";
+            actions.addItem(1000 + static_cast<int>(index), label);
+        }
+        menu.addSubMenu("Button actions", actions);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
             [this, safe = juce::Component::SafePointer<juce::Component>(&anchor)](int selection) {
-                if (safe != nullptr && selection > 0 && selection <= static_cast<int>(entries_.size()))
+                if (safe == nullptr) return;
+                if (selection >= 1000 && static_cast<size_t>(selection - 1000) < actions_.size())
+                    showActionMenu(actions_[static_cast<size_t>(selection - 1000)]->id, *safe);
+                else if (selection > 0 && selection <= static_cast<int>(entries_.size()))
                     showMenu(entries_[static_cast<size_t>(selection - 1)]->parameter.paramID, *safe);
             });
     }
 
 private:
+    struct Action {
+        juce::String id, title;
+        std::atomic<int> cc{-1};
+        std::atomic<bool> pressed{false};
+    };
+    Action* findAction(juce::StringRef id) const noexcept {
+        for (const auto& action : actions_) if (action->id == id) return action.get();
+        return nullptr;
+    }
+    std::vector<std::unique_ptr<Action>> actions_;
+    std::array<unsigned, 256> actionQueue_{};
+    std::atomic<unsigned> actionRead_{0}, actionWrite_{0};
+    std::atomic<bool> previewPending_{false};
     static constexpr float kUnsetValue = std::numeric_limits<float>::quiet_NaN();
 
     struct Binding {

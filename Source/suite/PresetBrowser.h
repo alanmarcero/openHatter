@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PresetLibrary.h"
+#include "MidiCcControls.h"
 #include "SuiteStyle.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
@@ -52,10 +53,10 @@ private:
 
     juce::TextEditor search_;
     juce::TextEditor name_;
-    juce::TextButton favoritesBtn_ { "Favorites" };
-    juce::TextButton saveBtn_ { "Save" };
-    juce::TextButton renameBtn_ { "Rename" };
-    juce::TextButton deleteBtn_ { "Delete" };
+    MidiCcPopupGuard<juce::TextButton> favoritesBtn_ { "Favorites" };
+    MidiCcPopupGuard<juce::TextButton> saveBtn_ { "Save" };
+    MidiCcPopupGuard<juce::TextButton> renameBtn_ { "Rename" };
+    MidiCcPopupGuard<juce::TextButton> deleteBtn_ { "Delete" };
     juce::ListBox list_ { "Preset list", this };
     juce::Label status_;
 };

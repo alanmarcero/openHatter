@@ -42,6 +42,7 @@ public:
 private:
     // Hiss & air tail
     Choice noiseType_;
+    Choice extraAirType_;
     Knob noiseAttack_;
     Knob noiseHold_;
     Knob noiseDecay_;
@@ -70,6 +71,7 @@ private:
     SectionLockButton airLock_;
     juce::Label playModeBadge_;
     juce::ParameterAttachment holdAttachment_;
+    juce::ParameterAttachment extraAirAttachment_;
     DependsOn airLevelDependents_;
     DependsOn bodyLevelDependents_;
     std::array<juce::Rectangle<int>, 2> sectionBounds_{};

@@ -8,8 +8,7 @@
 
 namespace openhatter::presets {
 
-// Clap, hat, and kick banks are 56 programs. The snare bank is 84.
-inline constexpr int kFactoryProgramCount = 56;
+inline constexpr int kFactoryProgramCount = 112;
 
 struct FactoryPreset {
     const char* name;

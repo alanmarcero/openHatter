@@ -236,7 +236,7 @@ TEST_CASE("Control labels name the right controls and match the host names", "[p
             && processor.parameters.getParameter(component.getComponentID()) != nullptr;
     };
     const auto everyControl = findAll(*editor, false, isBound);
-    REQUIRE(everyControl.size() == 56);
+    REQUIRE(everyControl.size() == 57);
     std::ranges::for_each(everyControl, [&](juce::Component* control) {
         const auto hostName = processor.parameters.getParameter(control->getComponentID())->getName(64);
         INFO(control->getName() << " is " << hostName << " in the host");
@@ -260,7 +260,7 @@ TEST_CASE("Control labels name the right controls and match the host names", "[p
     std::vector<juce::String> names;
     std::ranges::transform(findAll(*editor, true, isBound), std::back_inserter(names),
                            [](juce::Component* control) { return control->getName(); });
-    REQUIRE(names.size() == 22);
+    REQUIRE(names.size() == 23);
     std::ranges::sort(names);
     CHECK(std::ranges::adjacent_find(names) == names.end());
 }
@@ -782,7 +782,7 @@ TEST_CASE("OpenHatterProcessor provides 56 EDM and trance factory presets", "[pl
     OpenHatterProcessor processor;
     REQUIRE(processor.getNumPrograms() == openhatter::presets::kFactoryProgramCount);
 
-    for (int i = 0; i < 56; ++i) {
+    for (int i = 0; i < processor.getNumPrograms(); ++i) {
         processor.setCurrentProgram(i);
         REQUIRE(processor.getCurrentProgram() == i);
         REQUIRE(processor.getProgramName(i).isNotEmpty());
@@ -965,9 +965,9 @@ TEST_CASE("Native editor browses, previews and edits held and one-shot hats", "[
     capture("hat");
     auto* presets = dynamic_cast<juce::ComboBox*>(find(find, *editor, "Preset"));
     REQUIRE(presets != nullptr);
-    CHECK(presets->getRootMenu()->getNumItems() == 6);
-    presets->setSelectedId(56, juce::sendNotificationSync);
-    CHECK(processor.getCurrentProgram() == 55);
+    CHECK(presets->getRootMenu()->getNumItems() == 13);
+    presets->setSelectedId(112, juce::sendNotificationSync);
+    CHECK(processor.getCurrentProgram() == 111);
     click("Next");
     CHECK(processor.getCurrentProgram() == 0);
     click("Next");
@@ -1087,7 +1087,7 @@ TEST_CASE("All factory hats speak promptly with rich body and full tails", "[plu
     int upliftingCount = 0;
     int longHatCount = 0;
     int closedHatCount = 0;
-    std::ranges::for_each(std::views::iota(0, 56), [&](int program) {
+    std::ranges::for_each(std::views::iota(0, openhatter::presets::kFactoryProgramCount), [&](int program) {
         OpenHatterProcessor processor;
         processor.setCurrentProgram(program);
         const auto name = processor.getProgramName(program);
@@ -1142,8 +1142,8 @@ TEST_CASE("Factory presets are level-matched, distinct and free of DC or clippin
     };
     std::vector<Fingerprint> prints;
     std::vector<std::string> names;
-    prints.reserve(56);
-    std::ranges::for_each(std::views::iota(0, 56), [&](int program) {
+    prints.reserve(openhatter::presets::kFactoryProgramCount);
+    std::ranges::for_each(std::views::iota(0, openhatter::presets::kFactoryProgramCount), [&](int program) {
         OpenHatterProcessor processor;
         processor.setCurrentProgram(program);
         processor.prepareToPlay(48000.0, 256);
@@ -1237,7 +1237,7 @@ TEST_CASE("Most factory hats stay noisy instead of ringing like a bell", "[plugi
     // A quiet tail (the hat already finished) is not a bell.
     int ringing = 0;
     int noisy = 0;
-    std::ranges::for_each(std::views::iota(0, 56), [&](int program) {
+    std::ranges::for_each(std::views::iota(0, openhatter::presets::kFactoryProgramCount), [&](int program) {
         OpenHatterProcessor processor;
         processor.setCurrentProgram(program);
         processor.prepareToPlay(48000.0, 256);
@@ -1576,7 +1576,7 @@ TEST_CASE("Every control has a tooltip and a spoken title, and knobs take keyboa
         return dynamic_cast<juce::Slider*>(&component) != nullptr || dynamic_cast<juce::ComboBox*>(&component) != nullptr
             || dynamic_cast<juce::Button*>(&component) != nullptr;
     });
-    REQUIRE(controls.size() == 89);
+    REQUIRE(controls.size() == 90);
     std::ranges::for_each(controls, [](juce::Component* control) {
         INFO(control->getName() << " " << control->getComponentID());
         // JUCE speaks a button's text when the button has no title.
@@ -2047,4 +2047,255 @@ TEST_CASE("OpenHatter context click keeps the current MIDI value", "[plugin][mid
         juce::ModifierKeys::rightButtonModifier, 1, 0, 0, 0, 0, eq, eq, now, ring, now, 2, false);
     eq->mouseDoubleClick(rightDoubleClick);
     CHECK_THAT(parameter->getValue(), WithinAbs(0.0f, 1.0e-6f));
+}
+
+TEST_CASE("Expanded hat presets preserve old automation ranges and recall their program", "[plugin][presets][expansion]") {
+    juce::ScopedJuceInitialiser_GUI gui;
+    OpenHatterProcessor source;
+    REQUIRE(source.getNumPrograms() == 112);
+    REQUIRE(source.parameters.getParameter(openhatter::params::kPreset)->getNumSteps() == 56);
+    REQUIRE(source.parameters.getParameter(openhatter::params::kNoiseType)->getNumSteps() == 8);
+    source.setCurrentProgram(93);
+    REQUIRE(source.getCurrentProgram() == 93);
+    const auto name = source.getProgramName(93);
+    juce::MemoryBlock state;
+    source.getStateInformation(state);
+    OpenHatterProcessor restored;
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    REQUIRE(restored.getCurrentProgram() == 93);
+    REQUIRE(restored.presetDisplayName() == name);
+}
+
+TEST_CASE("Old hat sessions reset new selectors even after loading the expanded bank", "[plugin][presets][expansion]") {
+    OpenHatterProcessor processor;
+    auto old = processor.parameters.copyState();
+    old.setProperty("preset_catalog_version", 7, nullptr);
+    old.removeChild(old.getChildWithProperty("id", openhatter::params::kExtraAirType), nullptr);
+    old.removeChild(old.getChildWithProperty("id", openhatter::params::kPresetBank), nullptr);
+    processor.setCurrentProgram(60);
+    REQUIRE(processor.parameters.getRawParameterValue(openhatter::params::kExtraAirType)->load() > 0.0f);
+    juce::MemoryBlock bytes;
+    juce::AudioProcessor::copyXmlToBinary(*old.createXml(), bytes);
+    processor.setStateInformation(bytes.getData(), static_cast<int>(bytes.getSize()));
+    CHECK(processor.getCurrentProgram() == 0);
+    CHECK_THAT(processor.parameters.getRawParameterValue(openhatter::params::kExtraAirType)->load(), WithinAbs(0.0f, 1.0e-6f));
+    CHECK_THAT(processor.parameters.getRawParameterValue(openhatter::params::kPresetBank)->load(), WithinAbs(0.0f, 1.0e-6f));
+}
+
+TEST_CASE("MIDI action triggers preview at its controller sample and survives a session", "[plugin][midi][actions]") {
+    OpenHatterProcessor source;
+    source.midiCc.assignActionCc("preview", 35);
+    source.prepareToPlay(48000.0, 512);
+    juce::AudioBuffer<float> audio(2, 512);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::controllerEvent(1, 35, 127), 128);
+    source.processBlock(audio, midi);
+    CHECK_THAT(audio.getMagnitude(0, 0, 128), WithinAbs(0.0f, 1.0e-6f));
+    CHECK(audio.getMagnitude(0, 128, 384) > 0.01f);
+    juce::MemoryBlock state;
+    source.getStateInformation(state);
+    OpenHatterProcessor restored;
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    CHECK(restored.midiCc.actionAssignment("preview") == 35);
+}
+
+TEST_CASE("MIDI action buttons fire once per press with the editor closed", "[plugin][midi][actions]") {
+    OpenHatterProcessor processor;
+    processor.midiCc.assignActionCc("next", 37);
+    processor.midiCc.assignActionCc("section:Air", 38);
+    processor.prepareToPlay(48000.0, 128);
+    juce::AudioBuffer<float> audio(2, 128);
+    const auto send = [&](int cc, int value) {
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::controllerEvent(1, cc, value), 0);
+        processor.processBlock(audio, midi);
+        processor.dispatchMidiActions();
+    };
+    send(37, 127);
+    CHECK(processor.getCurrentProgram() == 1);
+    send(37, 127);
+    CHECK(processor.getCurrentProgram() == 1);
+    send(37, 0);
+    send(37, 127);
+    CHECK(processor.getCurrentProgram() == 2);
+    send(38, 127);
+    CHECK(processor.isSectionLocked(OpenHatterProcessor::PresetSection::air));
+}
+
+TEST_CASE("Every editor button has a MIDI-controllable parameter or action", "[plugin][midi][actions][ui]") {
+    juce::ScopedJuceInitialiser_GUI gui;
+    OpenHatterProcessor processor;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    const auto buttons = findAll(*editor, false, [](juce::Component& component) {
+        return dynamic_cast<juce::TextButton*>(&component) != nullptr;
+    });
+    REQUIRE(buttons.size() > 20);
+    for (auto* button : buttons) {
+        const auto action = button->getProperties().getWithDefault("midiActionId", "").toString();
+        const auto lockParam = button->getProperties().getWithDefault("lockParamId", "").toString();
+        const auto id = button->getComponentID();
+        INFO(button->getName() << " action=" << action << " parameter=" << id);
+        const bool assignable = (action.isNotEmpty() && processor.midiCc.hasAction(action))
+            || (lockParam.isNotEmpty() && processor.parameters.getParameter(lockParam) != nullptr)
+            || (id.isNotEmpty() && processor.parameters.getParameter(id) != nullptr);
+        CHECK(assignable);
+    }
+}
+
+TEST_CASE("preset_bank MIDI mapping and host automation stay consistent and respect locks", "[plugin][midi][actions][expansion]") {
+    juce::ScopedJuceInitialiser_GUI gui;
+    OpenHatterProcessor processor;
+    processor.midiCc.assignCc(openhatter::params::kPresetBank, 20);
+    processor.prepareToPlay(48000.0, 128);
+    juce::AudioBuffer<float> audio(2, 128);
+
+    // MIDI CC switches preset_bank to 1 -> loads program 56.
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::controllerEvent(1, 20, 127), 0);
+    processor.processBlock(audio, midi);
+    processor.dispatchMidiActions();
+    CHECK(processor.getCurrentProgram() == 56);
+    CHECK_THAT(processor.parameters.getRawParameterValue(openhatter::params::kPresetBank)->load(), WithinAbs(1.0f, 1.0e-6f));
+
+    // Host automation of preset_bank back to 0 loads program 0.
+    auto* bankParam = processor.parameters.getParameter(openhatter::params::kPresetBank);
+    REQUIRE(bankParam != nullptr);
+    bankParam->setValueNotifyingHost(0.0f);
+    processor.dispatchMidiActions();
+    CHECK(processor.getCurrentProgram() == 0);
+
+    // Host automation of preset + preset_bank loads program 61 (bank 1, slot 5).
+    auto* presetParam = processor.parameters.getParameter(openhatter::params::kPreset);
+    REQUIRE(presetParam != nullptr);
+    presetParam->setValueNotifyingHost(presetParam->convertTo0to1(5.0f));
+    bankParam->setValueNotifyingHost(1.0f);
+    processor.dispatchMidiActions();
+    CHECK(processor.getCurrentProgram() == 61);
+
+    // Locking preset_bank prevents MIDI/host preset switching from changing program.
+    processor.setParamLocked(openhatter::params::kPresetBank, true);
+    juce::MidiBuffer backToZero;
+    backToZero.addEvent(juce::MidiMessage::controllerEvent(1, 20, 0), 0);
+    processor.processBlock(audio, backToZero);
+    processor.dispatchMidiActions();
+    CHECK(processor.getCurrentProgram() == 61);
+}
+
+TEST_CASE("Old user presets, A/B, undo, and right-clicks behave cleanly with expanded air and actions", "[plugin][midi][actions][expansion]") {
+    juce::ScopedJuceInitialiser_GUI gui;
+    OpenHatterProcessor processor;
+    processor.setCurrentProgram(60);
+    REQUIRE(processor.parameters.getRawParameterValue(openhatter::params::kExtraAirType)->load() > 0.5f);
+
+    // Old user preset tree without extra_air_type must reset extra_air_type to Off (0).
+    auto oldUserPreset = processor.currentPresetTree();
+    oldUserPreset.removeChild(oldUserPreset.getChildWithProperty("id", openhatter::params::kExtraAirType), nullptr);
+    processor.loadUserPreset(oldUserPreset, "Legacy User");
+    CHECK_THAT(processor.parameters.getRawParameterValue(openhatter::params::kExtraAirType)->load(), WithinAbs(0.0f, 1.0e-6f));
+    CHECK(processor.activeUserPreset() == "Legacy User");
+
+    // Undo restores program 60 and its extra_air_type without clobbering MIDI CC assignments.
+    processor.midiCc.assignActionCc("undo", 40);
+    processor.midiCc.assignActionCc("save", 41);
+    processor.undo();
+    CHECK(processor.getCurrentProgram() == 60);
+    CHECK(processor.parameters.getRawParameterValue(openhatter::params::kExtraAirType)->load() > 0.5f);
+    CHECK(processor.midiCc.actionAssignment("undo") == 40);
+
+    // A/B switching preserves bank, extra_air_type, and MIDI CC mappings.
+    processor.selectAbSlot(1);
+    processor.setCurrentProgram(93);
+    CHECK(processor.getCurrentProgram() == 93);
+    processor.selectAbSlot(0);
+    CHECK(processor.getCurrentProgram() == 60);
+    CHECK(processor.midiCc.actionAssignment("undo") == 40);
+
+    // Disabled / hidden browser buttons do not fire via performMidiAction; right-clicking PeakMeter keeps clip latched.
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    auto* hatEditor = dynamic_cast<OpenHatterEditor*>(editor.get());
+    REQUIRE(hatEditor != nullptr);
+    CHECK(hatEditor->performMidiAction("save")); // Browser closed: safely ignored.
+    processor.redo();
+    CHECK_FALSE(processor.canRedo());
+    CHECK(hatEditor->performMidiAction("redo")); // Disabled button: safely does nothing.
+    CHECK(processor.getCurrentProgram() == 60);
+
+    auto* meter = dynamic_cast<openhatter::ui::PeakMeter*>(findOne(*editor, false, [](juce::Component& c) {
+        return dynamic_cast<openhatter::ui::PeakMeter*>(&c) != nullptr;
+    }));
+    REQUIRE(meter != nullptr);
+    meter->pushPeak(1.5f, 100.0);
+    REQUIRE(meter->isClipped());
+    const auto pos = meter->getLocalBounds().getCentre().toFloat();
+    const auto now = juce::Time::getCurrentTime();
+    const juce::MouseEvent rightClick(juce::Desktop::getInstance().getMainMouseSource(), pos,
+        juce::ModifierKeys::rightButtonModifier, 1, 0, 0, 0, 0, meter, meter, now, pos, now, 1, false);
+    meter->mouseDown(rightClick);
+    CHECK(meter->isClipped());
+}
+
+TEST_CASE("All pages and views pass layout bounds checks at min, default, and max sizes", "[plugin][ui][layout]") {
+    juce::ScopedJuceInitialiser_GUI gui;
+    OpenHatterProcessor processor;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    const auto findBtn = [&](const char* name) -> juce::TextButton* {
+        auto* comp = findOne(*editor, false, [&](juce::Component& c) {
+            auto* b = dynamic_cast<juce::TextButton*>(&c);
+            return b != nullptr && (b->getButtonText() == name || b->getName() == name);
+        });
+        return dynamic_cast<juce::TextButton*>(comp);
+    };
+    const auto click = [&](const char* name) {
+        auto* b = findBtn(name);
+        INFO(name);
+        REQUIRE(b != nullptr);
+        juce::Component* target = b;
+        const auto pos = target->getLocalBounds().getCentre().toFloat();
+        const auto now = juce::Time::getCurrentTime();
+        const juce::MouseEvent ev(juce::Desktop::getInstance().getMainMouseSource(), pos,
+            juce::ModifierKeys::leftButtonModifier, 1, 0, 0, 0, 0, target, target, now, pos, now, 1, false);
+        target->mouseDown(ev);
+        target->mouseUp(ev);
+    };
+    const std::array<std::pair<int, int>, 3> sizes{{
+        { OpenHatterProcessor::kEditorMinWidth, OpenHatterProcessor::kEditorMinHeight },
+        { OpenHatterProcessor::kEditorWidth, OpenHatterProcessor::kEditorHeight },
+        { OpenHatterProcessor::kEditorMaxWidth, OpenHatterProcessor::kEditorMaxHeight }
+    }};
+    for (const auto& [w, h] : sizes) {
+        editor->setSize(w, h);
+        for (const bool advanced : { false, true }) {
+            auto* detail = findBtn("Advanced controls");
+            REQUIRE(detail != nullptr);
+            if (detail->getToggleState() != advanced) click("Advanced controls");
+            for (const char* tab : { "Hat", "Layers", "Pattern", "Effects" }) {
+                click(tab);
+                INFO("size=" << w << "x" << h << " advanced=" << advanced << " tab=" << tab);
+                std::vector<juce::Rectangle<int>> targets;
+                checkVisibleControls(*editor, *editor, targets);
+                if (const auto* dir = std::getenv("OPENHATTER_LAYOUT_CAPTURE_DIR")) {
+                    const auto image = editor->createComponentSnapshot(editor->getLocalBounds());
+                    REQUIRE(image.isValid());
+                    auto file = juce::File(dir).getChildFile(
+                        juce::String(tab) + "-" + (advanced ? "adv" : "ess") + "-" + juce::String(w) + "x" + juce::String(h) + ".png");
+                    file.deleteFile();
+                    if (auto stream = file.createOutputStream())
+                        juce::PNGImageFormat{}.writeImageToStream(image, *stream);
+                }
+            }
+        }
+        click("Presets");
+        INFO("size=" << w << "x" << h << " presets");
+        std::vector<juce::Rectangle<int>> browserTargets;
+        checkVisibleControls(*editor, *editor, browserTargets);
+        if (const auto* dir = std::getenv("OPENHATTER_LAYOUT_CAPTURE_DIR")) {
+            const auto image = editor->createComponentSnapshot(editor->getLocalBounds());
+            REQUIRE(image.isValid());
+            auto file = juce::File(dir).getChildFile(juce::String("Presets-") + juce::String(w) + "x" + juce::String(h) + ".png");
+            file.deleteFile();
+            if (auto stream = file.createOutputStream())
+                juce::PNGImageFormat{}.writeImageToStream(image, *stream);
+        }
+        click("Presets");
+    }
 }

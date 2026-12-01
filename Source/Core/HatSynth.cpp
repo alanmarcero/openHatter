@@ -4,6 +4,7 @@
 #include <limits>
 #include <numbers>
 #include <ranges>
+#include <numeric>
 
 namespace openhatter::core {
 
@@ -616,6 +617,22 @@ void HatSynth::updateFilterCaches(const HatSynthSettings& settings) noexcept {
                 bpHz = 5200.0f;
                 bpQ = 0.80f;
                 break;
+            case NoiseType::PulseStack: {
+                const float filterPitch = std::pow(trackedPitch, 0.65f);
+                hpHz = 3600.0f * std::exp2(modelColor * 0.32f) * filterPitch;
+                hpQ = 0.72f;
+                bpHz = 7400.0f * std::exp2(modelColor * 0.35f) * filterPitch;
+                bpQ = 0.90f + 2.4f * modelDensity;
+                break;
+            }
+            case NoiseType::DigitalMetal: {
+                const float filterPitch = std::pow(trackedPitch, 0.65f);
+                hpHz = 3900.0f * std::exp2(modelColor * 0.30f) * filterPitch;
+                hpQ = 0.70f;
+                bpHz = 8200.0f * std::exp2(modelColor * 0.25f) * filterPitch;
+                bpQ = 1.05f;
+                break;
+            }
             case NoiseType::AnalogMetal: {
                 const float filterPitch = std::pow(trackedPitch, 0.65f);
                 hpHz = 3400.0f * std::exp2(modelColor * 0.28f) * filterPitch;
@@ -714,10 +731,13 @@ float HatSynth::generateHissChannel(
             const float crushed = ch.lofiHeld + (0.18f + 0.12f * color) * (bright - ch.lofiHeld);
             return std::tanh(crushed * (1.6f + 0.9f * density)) * 0.58f;
         }
+        case NoiseType::PulseStack:
+        case NoiseType::DigitalMetal:
         case NoiseType::AnalogMetal: {
             // Six PolyBLEP squares at the 808 metal ratios, ring-modulated in pairs, then highpassed.
             // The matrix runs at 4x so the ring-mod sum tones do not fold back into the hat band.
             constexpr std::array<float, 6> kBaseHz{{ 205.3f, 304.4f, 369.6f, 522.7f, 540.0f, 800.0f }};
+            constexpr std::array<float, 6> kPulseWidths{{ 0.465f, 0.525f, 0.480f, 0.535f, 0.470f, 0.515f }};
             const float pitchScale = std::exp2(color * 0.42f) * trackedPitch;
             const double oversampledRate = std::max(4000.0, sampleRate_ * 4.0);
             const float oversampledRateF = static_cast<float>(oversampledRate);
@@ -730,18 +750,37 @@ float HatSynth::generateHissChannel(
                     const float oscHz = std::min(kBaseHz[oscIdx] * pitchScale * detune, oversampledRateF * 0.46f);
                     const float phaseStep = oscHz / oversampledRateF;
                     const float phase = advancePhase(ch.metalPhases[oscIdx], oscHz, oversampledRate);
-                    const float halfPhase = phase + 0.5f - std::floor(phase + 0.5f);
-                    const float baseWave = phase < 0.5f ? 1.0f : -1.0f;
-                    const float blepSquare = baseWave + polyBlep(phase, phaseStep) - polyBlep(halfPhase, phaseStep);
+                    const float pw = settings.noiseType == NoiseType::PulseStack ? kPulseWidths[oscIdx] : 0.5f;
+                    const float fallShift = 1.0f - pw;
+                    const float fallPhase = phase + fallShift - std::floor(phase + fallShift);
+                    const float baseWave = phase < pw ? 1.0f : -1.0f;
+                    const float blepSquare = baseWave + polyBlep(phase, phaseStep) - polyBlep(fallPhase, phaseStep)
+                        - (2.0f * pw - 1.0f);
                     squares[oscIdx] = 0.62f * blepSquare;
                 });
                 const float ringMod = (squares[0] * squares[1] + squares[2] * squares[3] + squares[4] * squares[5])
                     * (0.85f + 0.25f * density);
-                oversampledBlock[subIdx] = std::tanh(ringMod * (1.15f + 0.55f * density));
+                float signal = ringMod;
+                if (settings.noiseType != NoiseType::AnalogMetal) {
+                    const float stack = std::accumulate(squares.begin(), squares.end(), 0.0f) / 6.0f;
+                    signal = settings.noiseType == NoiseType::PulseStack ? stack
+                        : 0.65f * stack + 0.35f * ringMod;
+                }
+                oversampledBlock[subIdx] = std::tanh(signal * (1.15f + 0.55f * density));
             });
 
             const float shaped = ch.metalOversampler.downsample(oversampledBlock);
             const float hp = stepSvf(shaped, ch.modelHp, modelHpCoeffs_).highpass;
+            if (settings.noiseType == NoiseType::PulseStack) {
+                const float resonant = stepSvf(shaped * 0.72f + white * 0.28f, ch.modelBp, modelBpCoeffs_).bandpass;
+                return hp * 1.15f + resonant * 0.55f;
+            }
+            if (settings.noiseType == NoiseType::DigitalMetal) {
+                const float rawMix = std::clamp(hp * 1.15f + white * 0.52f, -1.0f, 1.0f);
+                const float quantized = std::round(rawMix * 31.0f) / 31.0f;
+                const auto outBand = stepSvf(quantized, ch.modelBp, modelBpCoeffs_);
+                return outBand.bandpass * 0.85f + outBand.highpass * 0.45f;
+            }
             const float grit = stepSvf(white, ch.modelBp, modelBpCoeffs_).bandpass;
             // Bright noise following the metal keeps the 808 noisy instead of a low buzz.
             // The squares only color the attack. A sustaining ring-mod is a pitched metal tone.

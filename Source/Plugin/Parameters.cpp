@@ -343,6 +343,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
     params.push_back(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{ kPreset, 1 }, "Preset Index", 0, 55, 0));
 
+    params.push_back(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{ kPresetBank, 8 }, "Preset Bank", 0, 1, 0));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID{ kExtraAirType, 8 }, "More Air Models",
+        juce::StringArray{ "Off", "Pulse Stack", "Digital Metal" }, 0));
+
     return { params.begin(), params.end() };
 }
 
@@ -374,7 +380,8 @@ openhatter::core::EngineSettings readSettings(const juce::AudioProcessorValueTre
     s.synth.ampSustain = value(kAmpSustain);
     s.synth.ampReleaseMs = value(kAmpRelease);
 
-    s.synth.noiseType = static_cast<openhatter::core::NoiseType>(static_cast<int>(value(kNoiseType)));
+    const int extraAir = static_cast<int>(value(kExtraAirType));
+    s.synth.noiseType = static_cast<openhatter::core::NoiseType>(extraAir > 0 ? 7 + extraAir : static_cast<int>(value(kNoiseType)));
     s.synth.noiseAttackMs = value(kNoiseAttack);
     s.synth.noiseHoldMs = value(kNoiseHold);
     s.synth.noiseDecayMs = value(kNoiseDecay);

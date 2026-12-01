@@ -147,6 +147,7 @@ void MidiMonitorPanel::paint(juce::Graphics& g) {
 
 HatSynthPanel::HatSynthPanel(OpenHatterProcessor& processor)
     : noiseType_(processor.parameters, params::kNoiseType, "Air type", theme::kAccentAqua),
+      extraAirType_(processor.parameters, params::kExtraAirType, "More air models", theme::kAccentAqua),
       noiseAttack_(processor.parameters, params::kNoiseAttack, "Attack", theme::kAccentAqua),
       noiseHold_(processor.parameters, params::kNoiseHold, "Hold", theme::kAccentAqua),
       noiseDecay_(processor.parameters, params::kNoiseDecay, "Decay", theme::kAccentAqua),
@@ -187,11 +188,15 @@ HatSynthPanel::HatSynthPanel(OpenHatterProcessor& processor)
                                      "Choose One-shot on Hat to use it.");
           });
       }),
+      extraAirAttachment_(*processor.parameters.getParameter(params::kExtraAirType), [this](float value) {
+          noiseType_.setActive(value < 0.5f, "Set More air models to Off to use Air type.");
+      }),
       airLevelDependents_(*processor.parameters.getParameter(params::kNoiseLevel), "Raise Air level to hear this.",
                           { &noiseDecay_, &noiseCurve_ }),
       bodyLevelDependents_(*processor.parameters.getParameter(params::kBodyLevel), "Raise Body level to hear this.",
                            { &bodyTone_, &bodyDecay_ }) {
-    noiseType_.setTooltip("Choose the noise model for the air tail, from 909 Crisp to Spectral Wash.");
+    noiseType_.setTooltip("Choose the air model. Set More air models to Off to use this choice.");
+    extraAirType_.setTooltip("Choose Pulse Stack or Digital Metal, or Off to use Air type.");
     noiseDecay_.setTooltip("Set how long the air tail rings after each hit.");
     noiseLPF_.setTooltip("Cut the air above this frequency. Lower values darken the tail.");
     noiseLevel_.setTooltip("Set the level of the air tail.");
@@ -216,14 +221,15 @@ HatSynthPanel::HatSynthPanel(OpenHatterProcessor& processor)
     playModeBadge_.setFont(juce::FontOptions(14.5f, juce::Font::bold));
     playModeBadge_.setJustificationType(juce::Justification::centred);
     playModeBadge_.setColour(juce::Label::backgroundColourId, theme::kBackground);
-    std::ranges::for_each(std::array<juce::Component*, 25>{
-             &noiseType_, &noiseAttack_, &noiseHold_, &noiseDecay_, &noiseCurve_, &noiseHPF_, &noiseLPF_,
+    std::ranges::for_each(std::array<juce::Component*, 26>{
+             &noiseType_, &extraAirType_, &noiseAttack_, &noiseHold_, &noiseDecay_, &noiseCurve_, &noiseHPF_, &noiseLPF_,
              &noiseWidth_, &noiseLevel_,
              &bodyLevel_, &bodyTone_, &bodyDecay_, &preBursts_, &preSpread_, &preDecay_, &preJitter_,
              &flamSpread_, &keyTracking_, &preLevel_, &clickType_, &clickLevel_, &clickFreq_,
              &articulationLock_, &airLock_, &playModeBadge_ },
         [this](juce::Component* child) { addAndMakeVisible(child); });
     holdAttachment_.sendInitialUpdate();
+    extraAirAttachment_.sendInitialUpdate();
     setAdvancedMode(false);
 }
 
@@ -255,8 +261,11 @@ void HatSynthPanel::resized() {
     const auto airLockBounds = airLock_.getBounds();
     playModeBadge_.setBounds(airLockBounds.getX() - 100, airLockBounds.getCentreY() - 14, 92, 28);
     constexpr int kComboWidth = 228;
-    const auto airCombo = air.removeFromTop(64);
-    noiseType_.setBounds(airCombo.withSizeKeepingCentre(std::min(kComboWidth, airCombo.getWidth()), 64));
+    auto airCombo = air.removeFromTop(64);
+    const int airComboWidth = (airCombo.getWidth() - 8) / 2;
+    noiseType_.setBounds(airCombo.removeFromLeft(airComboWidth));
+    airCombo.removeFromLeft(8);
+    extraAirType_.setBounds(airCombo);
     // Contact sits above the stick row it changes.
     const int rowHeight = (stick.getHeight() - 64) / (advanced_ ? 4 : 2);
     layoutRow(stick.removeFromTop(rowHeight), { &bodyLevel_, &bodyTone_, &bodyDecay_ });
@@ -559,9 +568,10 @@ void PerformancePanel::paint(juce::Graphics& g) {
 void PerformancePanel::resized() {
     rollBounds_ = getLocalBounds();
     auto roll = rollBounds_.reduced(11, 9).withTrimmedTop(40);
-    auto modes = roll.removeFromLeft(180);
+    auto row = roll.removeFromTop(std::min(roll.getHeight(), 160));
+    auto modes = row.removeFromLeft(180);
     layoutRows(modes, { { &rollEnabled_ }, { &rollDivision_ } });
-    layoutRow(roll.removeFromTop(160), { &velocity_ });
+    layoutRow(row, { &velocity_ });
 }
 
 EffectsPanel::EffectsPanel(OpenHatterProcessor& processor)
@@ -672,7 +682,9 @@ void EffectsPanel::resized() {
         { &compThresh_, &compRatio_, &compAttack_ },
         { &compRelease_, &compMakeup_, &compMix_ }
     });
-    layoutRows(sectionBounds_[2].reduced(7, 10).withTrimmedTop(36), {
+    auto spaceArea = sectionBounds_[2].reduced(7, 10).withTrimmedTop(36);
+    spaceArea = spaceArea.withHeight(std::min(spaceArea.getHeight(), 480));
+    layoutRows(spaceArea, {
         { &reverbSize_, &reverbDecay_, &reverbDamp_ },
         { &reverbGate_, &reverbMix_, &echoMix_ },
         { &reverseMode_, &reverseMix_ }
@@ -711,7 +723,8 @@ void PeakMeter::pushPeak(float linearPeak, double nowMs) {
         repaint();
 }
 
-void PeakMeter::mouseDown(const juce::MouseEvent&) {
+void PeakMeter::mouseDown(const juce::MouseEvent& event) {
+    if (event.mods.isPopupMenu()) return;
     clipped_ = false;
     repaint();
 }
@@ -806,9 +819,9 @@ void OutputPanel::resized() {
     auto row = getLocalBounds().reduced(10, 6).withTrimmedTop(46);
     // The row follows the signal order.
     const std::array<std::pair<juce::Component*, float>, 9> items{{
-        { &masterWidth_, 8.8f }, { &eqLow_, 20.0f }, { &eqMid_, 20.0f }, { &eqHigh_, 20.0f },
-        { &limiterEnabled_, 12.0f }, { &limiterCeiling_, 8.8f }, { &limiterRelease_, 8.8f },
-        { &outputGain_, 8.8f }, { &peakMeter_, 8.0f }
+        { &masterWidth_, 8.4f }, { &eqLow_, 18.4f }, { &eqMid_, 18.4f }, { &eqHigh_, 18.4f },
+        { &limiterEnabled_, 11.0f }, { &limiterCeiling_, 10.2f }, { &limiterRelease_, 10.2f },
+        { &outputGain_, 9.0f }, { &peakMeter_, 9.0f }
     }};
     const float total = std::accumulate(items.begin(), items.end(), 0.0f,
                                         [](float sum, const auto& item) { return sum + item.second; });

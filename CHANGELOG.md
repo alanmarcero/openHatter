@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Expanded Air Models & Preset Bank:** Added `Pulse Stack` (asymmetric six-pulse bank with resonant bandpass + highpass shaping) and `Digital Metal` (6-bit quantized metal + noise blend) under `More Air Models` (`extra_air_type`), and expanded the factory bank from 56 to 112 presets across 13 styles via `Preset Bank` (`preset_bank`) while preserving original slot ranges and older session recall.
+- **MIDI CC Parameter & Button Routing:** Added right-click MIDI CC mapping for parameters and editor action buttons (preview, preset navigation, undo/redo, A/B, preset browser controls, WAV export, page tabs, advanced view, and section locks), including sample-accurate preview triggering and headless action dispatch.
+- **Preset & UI Audit:** Tuned all 56 expanded presets to match their names, genres, and level/attack targets; fixed active toggle button contrast (`EdmLookAndFeel`), narrow `Output` limiter label scaling, and panel spacing at min/default/max window sizes.
+
 ## v4.8.7
 
 - Bounds-checks RIFF/WAV chunks and frame counts in `HatWavCache::fromWavBytes` and removes unaligned pointer casts.

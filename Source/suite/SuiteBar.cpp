@@ -4,6 +4,14 @@ namespace suite {
 
 SuiteBar::SuiteBar(std::function<juce::File()> makeWavFile)
     : drag_(std::move(makeWavFile)) {
+    undo_.getProperties().set("midiActionId", "undo");
+    redo_.getProperties().set("midiActionId", "redo");
+    a_.getProperties().set("midiActionId", "slotA");
+    b_.getProperties().set("midiActionId", "slotB");
+    aToB_.getProperties().set("midiActionId", "copyA");
+    bToA_.getProperties().set("midiActionId", "copyB");
+    presets_.getProperties().set("midiActionId", "presets");
+    drag_.getProperties().set("midiActionId", "export");
     undo_.setTooltip("Undo the last sound change.");
     redo_.setTooltip("Redo the last undone sound change.");
     a_.setTooltip("Hear slot A.");
@@ -27,7 +35,7 @@ SuiteBar::SuiteBar(std::function<juce::File()> makeWavFile)
     aToB_.onClick = [this] { if (onCopyAToB) onCopyAToB(); };
     bToA_.onClick = [this] { if (onCopyBToA) onCopyBToA(); };
     presets_.onClick = [this] { if (onPresets) onPresets(); };
-    for (auto* button : { &undo_, &redo_, &a_, &b_, &aToB_, &bToA_, &presets_, static_cast<juce::TextButton*>(&drag_) })
+    for (auto* button : { &undo_, &redo_, &a_, &b_, &aToB_, &bToA_, &presets_, static_cast<MidiCcPopupGuard<juce::TextButton>*>(&drag_) })
         addAndMakeVisible(*button);
     setAbSlotB(false);
     setUndoEnabled(false, false);

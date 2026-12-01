@@ -15,6 +15,7 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     bool keyPressed(const juce::KeyPress& key) override;
+    bool performMidiAction(const juce::String& id);
     [[nodiscard]] bool canLockParameterInUi(const juce::String& paramId) const;
     [[nodiscard]] juce::PopupMenu buildLockMenuForParam(const juce::String& paramId);
 
@@ -66,9 +67,9 @@ private:
     suite::PresetLibrary presetLibrary_;
     suite::PresetBrowser presetBrowser_;
     juce::ComboBox presetBox_;
-    juce::TextButton prevPresetBtn_{ "<" }, nextPresetBtn_{ ">" }, auditionBtn_{ "Preview hat" };
-    juce::TextButton hatTab_{ "Hat" }, layersTab_{ "Layers" }, patternTab_{ "Pattern" }, effectsTab_{ "Effects" };
-    juce::TextButton detailBtn_{ "Advanced controls" };
+    MidiCcPopupGuard<juce::TextButton> prevPresetBtn_{ "<" }, nextPresetBtn_{ ">" }, auditionBtn_{ "Preview hat" };
+    MidiCcPopupGuard<juce::TextButton> hatTab_{ "Hat" }, layersTab_{ "Layers" }, patternTab_{ "Pattern" }, effectsTab_{ "Effects" };
+    MidiCcPopupGuard<juce::TextButton> detailBtn_{ "Advanced controls" };
     suite::SuiteBar suiteBar_;
     MidiCcPopupGuard<juce::TextButton> lockBtn_{ "Lock in" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lockAttachment_;

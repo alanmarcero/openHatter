@@ -319,7 +319,7 @@ double spectralCentroid(const std::vector<float>& audio, double sampleRate, size
 }
 
 TEST_CASE("Hat textures stay in the hat band without DC or runaway peaks", "[core][synth][tone]") {
-    for (int type = 0; type < 8; ++type) {
+    for (int type = 0; type < 10; ++type) {
         HatSynth synth;
         synth.prepare(48000.0);
         HatSynthSettings settings;
@@ -476,7 +476,7 @@ TEST_CASE("Split-band ADAA hiss saturation shapes high sizzle without distorting
 }
 
 TEST_CASE("Uncorrelated stereo PRNG and orthogonal allpass diffusion decorrelate L and R across all noise modes", "[core][synth][stereo]") {
-    std::ranges::for_each(std::views::iota(0, 8), [](int typeIdx) {
+    std::ranges::for_each(std::views::iota(0, 10), [](int typeIdx) {
         HatSynth synth;
         synth.prepare(48000.0);
         HatSynthSettings settings;
@@ -929,3 +929,31 @@ TEST_CASE("Fractional MIDI key-tracking tunes metallic matrix, bronze modes, and
     CHECK(bodyHigh > bodyLow + 400.0);
 }
 
+
+TEST_CASE("Additional metal algorithms render distinct bounded hats at common sample rates", "[core][synth][metal]") {
+    for (const double rate : {44100.0, 48000.0, 96000.0}) {
+        std::vector<std::vector<float>> renders;
+        for (int model : {0, 4, 8, 9}) {
+            HatSynth synth;
+            synth.prepare(rate);
+            HatSynthSettings settings;
+            settings.noiseType = static_cast<NoiseType>(model);
+            settings.noiseDecayMs = 200.0f;
+            settings.chickLevel = settings.preChickLevel = settings.bodyLevel = settings.reverbMix = 0.0f;
+            std::vector<float> left, right;
+            synth.renderBlock(left, right, settings);
+            REQUIRE(left.size() > static_cast<size_t>(rate * 0.1));
+            REQUIRE(peak(left) > 0.001f);
+            for (float sample : left) REQUIRE(std::isfinite(sample));
+            renders.push_back(std::move(left));
+        }
+        for (size_t i = 1; i < renders.size(); ++i) {
+            for (size_t k = 0; k < i; ++k) {
+                double difference = 0.0;
+                for (size_t j = 0; j < renders[i].size(); ++j)
+                    difference += std::abs(renders[i][j] - renders[k][j]);
+                REQUIRE(difference > 1.0);
+            }
+        }
+    }
+}

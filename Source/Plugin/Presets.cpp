@@ -114,15 +114,111 @@ constexpr std::array<Hat, 56> kDefinitions {{
     { "Classic / Studio Brass",         2, 5,  900, 13500,  360, 1.08f, +.30f, .28f, .10f, .30f, .66f, 120, 0, .36f, 10200, 1, .06f, .00f, -.62f, 0.3f,  4, .08f, -1.8f },
 }};
 
-FactoryPreset makePreset(const Hat& hat, const Character& style) {
+struct NewHat {
+    const char* name;
+    size_t base;
+    int texture;
+    float duration, highpass, lowpass, brightness, density, width, curve, attack;
+    float bodyLevel, bodyTone, bodyMs;
+    int chickType, strikes;
+    float bounce;
+    int distType;
+    float distDrive, distMix;
+    float roomMix, roomSize, roomMs, echoMix;
+    int reverseMode;
+    float reverseMix, compMix, outGain;
+};
+
+constexpr std::array<NewHat, 56> kExpandedHats {{
+    // House (8)
+    { "House / Loft Closed",         39, 8,   62,  680, 14600, +0.06f, 0.36f, 0.96f, -0.84f, 0.3f, 0.34f, 0.36f,  60, 0, 1, 0.06f, 0, 0.12f, 0.10f, 0.14f, 0.45f, 340, 0.00f, 0, 0.00f, 0.18f,  1.20f },
+    { "House / Jack Tick",            5, 8,   82, 1100, 16200, +0.18f, 0.44f, 1.00f, -0.78f, 0.2f, 0.14f, 0.56f,  75, 0, 1, 0.08f, 0, 0.14f, 0.12f, 0.04f, 0.28f, 220, 0.00f, 0, 0.00f, 0.22f,  2.40f },
+    { "House / Open Floor",          25, 8,  260,  540, 15200, +0.12f, 0.50f, 1.12f, -0.52f, 0.5f, 0.40f, 0.40f, 150, 0, 1, 0.12f, 0, 0.10f, 0.08f, 0.07f, 0.34f, 280, 0.00f, 0, 0.00f, 0.18f,  1.40f },
+    { "House / Velvet Offbeat",      32, 2,  340,  720, 15800, +0.16f, 0.48f, 1.18f, -0.45f, 0.7f, 0.26f, 0.46f, 150, 0, 1, 0.10f, 0, 0.08f, 0.06f, 0.09f, 0.38f, 320, 0.00f, 0, 0.00f, 0.16f, -3.20f },
+    { "House / Copper Lift",         33, 8,  320,  480, 15500, +0.26f, 0.58f, 1.18f, -0.46f, 0.5f, 0.56f, 0.46f, 180, 0, 1, 0.12f, 1, 0.16f, 0.12f, 0.08f, 0.36f, 300, 0.00f, 0, 0.00f, 0.18f,  0.20f },
+    { "House / Dusted Shaker",       38, 3,  185,  880, 13400, -0.06f, 0.46f, 1.12f, -0.66f, 0.5f, 0.22f, 0.44f, 110, 0, 2, 0.52f, 0, 0.22f, 0.18f, 0.06f, 0.32f, 240, 0.00f, 0, 0.00f, 0.18f, -0.80f },
+    { "House / Late Club",           34, 5,  560,  360, 13200, -0.10f, 0.64f, 1.24f, -0.34f, 1.0f, 0.44f, 0.34f, 220, 1, 1, 0.12f, 0, 0.12f, 0.10f, 0.14f, 0.44f, 380, 0.06f, 0, 0.00f, 0.20f, -1.80f },
+    { "House / Airy Ride",           53, 7,  820,  620, 18200, +0.24f, 0.68f, 1.30f, -0.24f, 0.8f, 0.32f, 0.54f, 220, 0, 1, 0.12f, 0, 0.08f, 0.06f, 0.15f, 0.48f, 440, 0.04f, 0, 0.00f, 0.16f, -1.40f },
+
+    // Garage (8)
+    { "Garage / Ghost Closed",       22, 9,   58, 1250, 16400, +0.12f, 0.34f, 0.94f, -0.86f, 0.3f, 0.14f, 0.52f,  50, 0, 2, 0.30f, 0, 0.10f, 0.08f, 0.03f, 0.24f, 180, 0.00f, 0, 0.00f, 0.18f,  1.60f },
+    { "Garage / Skipping Pulse",     26, 8,   88,  980, 15800, +0.20f, 0.46f, 1.04f, -0.76f, 0.3f, 0.16f, 0.56f,  70, 0, 2, 0.38f, 0, 0.12f, 0.10f, 0.04f, 0.26f, 190, 0.00f, 0, 0.00f, 0.20f,  4.80f },
+    { "Garage / Rubber Metal",       41, 8,  220,  560, 14200, +0.08f, 0.52f, 1.10f, -0.58f, 0.4f, 0.46f, 0.26f, 140, 1, 2, 0.26f, 1, 0.16f, 0.12f, 0.05f, 0.28f, 220, 0.00f, 0, 0.00f, 0.22f,  2.20f },
+    { "Garage / Shuffle Open",       25, 8,  310,  760, 16200, +0.22f, 0.54f, 1.16f, -0.54f, 0.5f, 0.30f, 0.44f, 130, 0, 2, 0.42f, 0, 0.10f, 0.08f, 0.06f, 0.32f, 260, 0.00f, 0, 0.00f, 0.18f,  0.60f },
+    { "Garage / Glass Shuffle",       2, 7,  290, 1200, 18400, +0.30f, 0.56f, 1.20f, -0.50f, 0.6f, 0.16f, 0.62f, 110, 0, 2, 0.48f, 3, 0.14f, 0.10f, 0.08f, 0.36f, 280, 0.00f, 0, 0.00f, 0.16f,  1.20f },
+    { "Garage / Swing Shaker",       38, 1,  195,  840, 14800, +0.02f, 0.54f, 1.14f, -0.64f, 0.6f, 0.20f, 0.44f, 110, 0, 2, 0.56f, 0, 0.12f, 0.10f, 0.06f, 0.32f, 240, 0.00f, 0, 0.00f, 0.18f,  0.40f },
+    { "Garage / Tape Tick",          43, 3,   68,  920, 11800, -0.08f, 0.44f, 0.96f, -0.84f, 0.2f, 0.22f, 0.42f,  55, 0, 1, 0.08f, 0, 0.24f, 0.20f, 0.04f, 0.28f, 200, 0.00f, 0, 0.00f, 0.20f,  0.20f },
+    { "Garage / Midnight Air",       30, 7,  780,  460, 14200, +0.10f, 0.66f, 1.28f, -0.28f, 1.2f, 0.28f, 0.38f, 200, 0, 1, 0.10f, 0, 0.10f, 0.08f, 0.12f, 0.44f, 380, 0.10f, 0, 0.00f, 0.18f,  0.20f },
+
+    // Breaks (8)
+    { "Breaks / Cut Metal",           9, 9,   62, 1150, 16600, +0.14f, 0.42f, 0.94f, -0.86f, 0.2f, 0.32f, 0.56f,  55, 0, 1, 0.08f, 2, 0.20f, 0.16f, 0.03f, 0.24f, 180, 0.00f, 0, 0.00f, 0.26f,  1.20f },
+    { "Breaks / Tight Splice",       16, 8,   78, 1600, 17400, +0.24f, 0.44f, 0.98f, -0.82f, 0.2f, 0.14f, 0.62f,  55, 0, 1, 0.06f, 2, 0.16f, 0.12f, 0.03f, 0.22f, 160, 0.00f, 0, 0.00f, 0.24f,  2.20f },
+    { "Breaks / Roomy Open",         30, 8,  270,  520, 15600, +0.14f, 0.52f, 1.18f, -0.50f, 0.5f, 0.32f, 0.42f, 150, 0, 1, 0.12f, 0, 0.12f, 0.10f, 0.22f, 0.52f, 380, 0.06f, 0, 0.00f, 0.20f,  3.40f },
+    { "Breaks / Crisp Break",         5, 9,  280, 1100, 17400, +0.26f, 0.56f, 1.12f, -0.58f, 0.3f, 0.16f, 0.56f, 110, 0, 2, 0.24f, 0, 0.12f, 0.10f, 0.05f, 0.30f, 240, 0.00f, 0, 0.00f, 0.22f,  0.40f },
+    { "Breaks / Dusty Shaker",       38, 3,  220,  780, 12800, -0.04f, 0.52f, 1.12f, -0.62f, 0.5f, 0.24f, 0.40f, 120, 0, 2, 0.52f, 0, 0.20f, 0.16f, 0.06f, 0.34f, 250, 0.00f, 0, 0.00f, 0.20f,  0.20f },
+    { "Breaks / Broken Bronze",      33, 5,  260,  360, 14800, -0.08f, 0.52f, 1.10f, -0.52f, 0.4f, 0.68f, 0.34f, 180, 0, 2, 0.28f, 1, 0.22f, 0.18f, 0.08f, 0.36f, 280, 0.00f, 0, 0.00f, 0.22f, -1.60f },
+    { "Breaks / Long Crash",         53, 5,  960,  300, 16800, +0.06f, 0.82f, 1.24f, -0.22f, 0.8f, 0.70f, 0.40f, 320, 0, 1, 0.14f, 1, 0.16f, 0.12f, 0.18f, 0.54f, 520, 0.00f, 0, 0.00f, 0.22f, -1.80f },
+    { "Breaks / Reverse Edge",       12, 7,  420,  580, 16800, +0.16f, 0.62f, 1.26f, -0.38f, 1.6f, 0.30f, 0.42f, 180, 0, 2, 0.16f, 0, 0.12f, 0.10f, 0.10f, 0.38f, 320, 0.06f, 2, 0.38f, 0.18f, -1.80f },
+
+    // Electro (8)
+    { "Electro / Digital Tick",      16, 9,   58, 1800, 18000, +0.18f, 0.36f, 0.94f, -0.88f, 0.2f, 0.12f, 0.64f,  50, 2, 1, 0.06f, 3, 0.14f, 0.10f, 0.03f, 0.22f, 160, 0.00f, 0, 0.00f, 0.24f,  4.80f },
+    { "Electro / Chrome Pulse",       5, 8,  110, 1200, 17600, +0.26f, 0.48f, 1.04f, -0.74f, 0.2f, 0.14f, 0.60f,  80, 0, 1, 0.08f, 3, 0.16f, 0.12f, 0.04f, 0.26f, 200, 0.00f, 0, 0.00f, 0.22f,  6.20f },
+    { "Electro / Diode Air",         40, 8,  260,  860, 16800, +0.20f, 0.52f, 1.12f, -0.56f, 0.3f, 0.18f, 0.56f, 120, 2, 1, 0.10f, 2, 0.28f, 0.22f, 0.06f, 0.30f, 240, 0.00f, 0, 0.00f, 0.24f,  7.00f },
+    { "Electro / Static Open",       24, 9,  380, 1100, 18000, +0.26f, 0.58f, 1.16f, -0.48f, 0.3f, 0.20f, 0.56f, 130, 2, 1, 0.10f, 2, 0.18f, 0.14f, 0.06f, 0.30f, 240, 0.00f, 0, 0.00f, 0.22f,  0.40f },
+    { "Electro / Wire Shimmer",      18, 8,  340,  960, 18500, +0.34f, 0.72f, 1.22f, -0.42f, 0.5f, 0.22f, 0.54f, 160, 2, 1, 0.10f, 3, 0.18f, 0.14f, 0.08f, 0.34f, 280, 0.00f, 0, 0.00f, 0.18f,  5.00f },
+    { "Electro / Synthetic Grain",   43, 9,  180, 1250, 16200, +0.16f, 0.54f, 1.10f, -0.62f, 0.2f, 0.16f, 0.62f,  75, 2, 1, 0.10f, 3, 0.20f, 0.14f, 0.04f, 0.26f, 200, 0.00f, 0, 0.00f, 0.22f,  1.40f },
+    { "Electro / Circuit Ride",      53, 8,  820,  820, 17400, +0.20f, 0.80f, 1.24f, -0.26f, 0.6f, 0.28f, 0.54f, 220, 0, 1, 0.12f, 3, 0.14f, 0.10f, 0.10f, 0.40f, 380, 0.04f, 0, 0.00f, 0.18f,  3.80f },
+    { "Electro / Metal Relay",       49, 9,  420,  680, 16800, +0.18f, 0.64f, 1.22f, -0.42f, 0.4f, 0.20f, 0.50f, 140, 2, 1, 0.10f, 2, 0.16f, 0.12f, 0.08f, 0.34f, 300, 0.16f, 0, 0.00f, 0.20f,  0.60f },
+
+    // Dub (8)
+    { "Dub / Damped Tick",           39, 1,   56,  420,  7800, -0.32f, 0.34f, 0.92f, -0.82f, 0.5f, 0.38f, 0.28f,  60, 1, 1, 0.08f, 0, 0.14f, 0.12f, 0.06f, 0.36f, 260, 0.14f, 0, 0.00f, 0.16f,  0.80f },
+    { "Dub / Spring Brush",          38, 2,  130,  540, 11400, -0.14f, 0.44f, 1.12f, -0.68f, 0.6f, 0.24f, 0.34f, 100, 0, 2, 0.45f, 0, 0.12f, 0.10f, 0.24f, 0.58f, 460, 0.08f, 0, 0.00f, 0.16f,  0.60f },
+    { "Dub / Tape Air",              32, 8,  280,  460,  9600, -0.18f, 0.48f, 1.10f, -0.50f, 0.8f, 0.28f, 0.32f, 140, 0, 1, 0.10f, 0, 0.32f, 0.26f, 0.10f, 0.40f, 340, 0.16f, 0, 0.00f, 0.18f,  4.00f },
+    { "Dub / Deep Bronze",           36, 5,  420,  260, 10500, -0.26f, 0.56f, 1.08f, -0.42f, 0.6f, 0.74f, 0.24f, 280, 1, 1, 0.14f, 1, 0.18f, 0.14f, 0.16f, 0.46f, 420, 0.10f, 0, 0.00f, 0.18f, -1.60f },
+    { "Dub / Echo Wash",             34, 7,  520,  420, 13600, +0.02f, 0.66f, 1.24f, -0.34f, 1.2f, 0.34f, 0.36f, 220, 0, 1, 0.12f, 0, 0.14f, 0.10f, 0.22f, 0.56f, 520, 0.28f, 0, 0.00f, 0.16f,  0.40f },
+    { "Dub / Soft Pedal",            54, 1,  110,  220,  7400, -0.34f, 0.30f, 0.90f, -0.78f, 0.4f, 0.64f, 0.24f,  95, 1, 1, 0.10f, 0, 0.10f, 0.08f, 0.12f, 0.42f, 320, 0.10f, 0, 0.00f, 0.16f, -1.20f },
+    { "Dub / Smoke Ring",            33, 4,  540,  280,  9200, -0.22f, 0.54f, 1.12f, -0.38f, 0.6f, 0.60f, 0.28f, 220, 1, 1, 0.12f, 1, 0.20f, 0.16f, 0.20f, 0.52f, 480, 0.14f, 0, 0.00f, 0.18f, -1.20f },
+    { "Dub / Long Space",            53, 7,  920,  380, 14400, +0.08f, 0.72f, 1.32f, -0.24f, 1.4f, 0.44f, 0.38f, 260, 0, 1, 0.12f, 0, 0.10f, 0.08f, 0.28f, 0.72f, 720, 0.22f, 0, 0.00f, 0.16f, -1.40f },
+
+    // Minimal (8)
+    { "Minimal / Fine Tick",         22, 9,   38, 2200, 17800, -0.10f, 0.22f, 0.90f, -0.92f, 0.2f, 0.10f, 0.62f,  35, 0, 1, 0.04f, 0, 0.06f, 0.04f, 0.01f, 0.20f, 140, 0.00f, 0, 0.00f, 0.14f,  3.20f },
+    { "Minimal / Dry Contact",       39, 9,   62, 1600, 16400, -0.18f, 0.26f, 0.92f, -0.88f, 0.2f, 0.14f, 0.58f,  45, 0, 1, 0.06f, 0, 0.06f, 0.04f, 0.00f, 0.20f, 120, 0.00f, 0, 0.00f, 0.14f,  2.20f },
+    { "Minimal / Light Shuffle",     26, 8,  145, 1100, 15800, +0.14f, 0.44f, 1.06f, -0.72f, 0.3f, 0.14f, 0.56f,  75, 0, 2, 0.38f, 0, 0.06f, 0.04f, 0.02f, 0.22f, 160, 0.00f, 0, 0.00f, 0.16f,  4.20f },
+    { "Minimal / Thin Metal",         5, 9,  260, 2200, 17600, +0.20f, 0.46f, 1.08f, -0.60f, 0.2f, 0.08f, 0.64f,  85, 0, 1, 0.06f, 0, 0.06f, 0.04f, 0.03f, 0.24f, 180, 0.00f, 0, 0.00f, 0.14f,  1.80f },
+    { "Minimal / Soft Pulse",        39, 8,  240,  760, 11200, -0.06f, 0.42f, 1.06f, -0.56f, 1.4f, 0.18f, 0.44f, 100, 0, 1, 0.08f, 0, 0.06f, 0.04f, 0.02f, 0.24f, 180, 0.00f, 0, 0.00f, 0.14f,  1.60f },
+    { "Minimal / Quiet Air",         32, 1,  180,  720, 12400, -0.10f, 0.36f, 1.08f, -0.60f, 0.8f, 0.16f, 0.42f,  95, 0, 1, 0.08f, 0, 0.04f, 0.04f, 0.05f, 0.30f, 240, 0.00f, 0, 0.00f, 0.12f, -0.40f },
+    { "Minimal / Warm Closed",       28, 5,   68,  480, 10800, -0.18f, 0.38f, 0.94f, -0.84f, 0.3f, 0.42f, 0.30f,  65, 1, 1, 0.10f, 0, 0.08f, 0.06f, 0.03f, 0.24f, 180, 0.00f, 0, 0.00f, 0.16f, -1.20f },
+    { "Minimal / Micro Ride",        53, 5,  680, 1200, 16800, +0.20f, 0.78f, 1.16f, -0.32f, 0.5f, 0.28f, 0.58f, 190, 0, 1, 0.08f, 0, 0.06f, 0.04f, 0.06f, 0.32f, 280, 0.00f, 0, 0.00f, 0.14f, -1.00f },
+
+    // Hard Dance (8)
+    { "Hard Dance / Steel Closed",    9, 9,   56,  920, 16800, +0.10f, 0.42f, 0.94f, -0.88f, 0.2f, 0.36f, 0.58f,  55, 0, 1, 0.08f, 2, 0.22f, 0.14f, 0.03f, 0.22f, 160, 0.00f, 0, 0.00f, 0.28f,  1.20f },
+    { "Hard Dance / Pressure Tick",  16, 8,   74, 1400, 17800, +0.22f, 0.48f, 1.00f, -0.80f, 0.2f, 0.16f, 0.62f,  60, 0, 1, 0.06f, 2, 0.26f, 0.18f, 0.03f, 0.22f, 160, 0.00f, 0, 0.00f, 0.42f,  2.00f },
+    { "Hard Dance / Rapid Metal",    49, 9,  175,  720, 17200, +0.28f, 0.66f, 1.12f, -0.60f, 0.2f, 0.22f, 0.54f, 100, 0, 2, 0.32f, 2, 0.24f, 0.16f, 0.04f, 0.26f, 200, 0.00f, 0, 0.00f, 0.28f,  1.20f },
+    { "Hard Dance / Clipped Air",    43, 9,  320, 1000, 17600, +0.24f, 0.58f, 1.16f, -0.48f, 0.2f, 0.18f, 0.58f, 120, 0, 1, 0.10f, 2, 0.48f, 0.36f, 0.04f, 0.26f, 200, 0.00f, 0, 0.00f, 0.30f,  0.40f },
+    { "Hard Dance / Chrome Offbeat", 24, 8,  320,  950, 17600, +0.28f, 0.62f, 1.20f, -0.46f, 0.3f, 0.28f, 0.56f, 130, 0, 1, 0.10f, 3, 0.22f, 0.16f, 0.06f, 0.30f, 240, 0.00f, 0, 0.00f, 0.26f,  3.20f },
+    { "Hard Dance / Razor Shaker",   19, 6,  210, 1400, 19000, +0.26f, 0.54f, 1.16f, -0.64f, 0.3f, 0.22f, 0.62f, 100, 2, 2, 0.52f, 2, 0.26f, 0.18f, 0.06f, 0.30f, 240, 0.00f, 0, 0.00f, 0.26f, -0.60f },
+    { "Hard Dance / Heavy Ride",      6, 6, 1080,  420, 17800, +0.34f, 0.90f, 1.26f, -0.22f, 0.8f, 0.62f, 0.48f, 280, 0, 2, 0.16f, 0, 0.24f, 0.18f, 0.12f, 0.42f, 380, 0.00f, 0, 0.00f, 0.26f, -2.00f },
+    { "Hard Dance / Final Wash",     15, 7,  920,  720, 17800, +0.20f, 0.76f, 1.30f, -0.26f, 1.0f, 0.36f, 0.46f, 240, 0, 1, 0.14f, 2, 0.24f, 0.18f, 0.22f, 0.54f, 480, 0.12f, 0, 0.00f, 0.24f, -0.60f },
+}};
+
+FactoryPreset makePreset(const Hat& hat, const Character& style, const NewHat* extra = nullptr) {
     int salt = 0;
     for (const char* c = hat.name; *c != '\0'; ++c)
         salt = salt * 17 + static_cast<unsigned char>(*c);
     const float highTilt = static_cast<float>(salt % 5) * 0.35f;
+    const float drive = extra != nullptr ? extra->distDrive : style.drive;
+    const float distMix = extra != nullptr ? extra->distMix : 0.06f;
+    const int distType = extra != nullptr ? extra->distType : 0;
+    const float roomSize = extra != nullptr ? extra->roomSize : style.roomSize;
+    const float roomMs = extra != nullptr ? extra->roomMs : style.roomMs;
+    const float compMix = extra != nullptr ? extra->compMix : style.compressorMix;
+    const int reverseMode = extra != nullptr ? extra->reverseMode : 0;
+    const float reverseMix = extra != nullptr ? extra->reverseMix : 0.0f;
     return { hat.name, {
         { kEchoMix, hat.echoMix },
         { kAmpAttack, .20f }, { kAmpDecay, 30 }, { kAmpSustain, 1.f }, { kAmpRelease, 36 },
-        { kNoiseType, static_cast<float>(hat.texture) }, { kNoiseAttack, hat.attack },
+        { kNoiseType, static_cast<float>(hat.texture < 8 ? hat.texture : 0) },
+        { kExtraAirType, static_cast<float>(hat.texture < 8 ? 0 : hat.texture - 7) }, { kNoiseAttack, hat.attack },
         { kNoiseHold, hat.hold },
         { kNoiseDecay, std::clamp(hat.airMs * (0.65f + hat.hissDensity), 20.0f, 2400.0f) },
         { kNoiseCurve, std::clamp(hat.curve + 0.45f * hat.hissColor, -1.0f, 1.0f) },
@@ -138,12 +234,12 @@ FactoryPreset makePreset(const Hat& hat, const Character& style) {
         { kPreLevel, hat.bounce },
         { kClickType, static_cast<float>(hat.chickType) }, { kClickLevel, hat.chickLevel },
         { kClickFreq, hat.chickHz }, { kKeyTracking, 1 },
-        { kDistType, 0 }, { kDistDrive, style.drive }, { kDistTone, 0.05f }, { kDistMix, .06f },
+        { kDistType, static_cast<float>(distType) }, { kDistDrive, drive }, { kDistTone, 0.05f }, { kDistMix, distMix },
         { kCompThresh, -18 }, { kCompRatio, 2.0f }, { kCompAttack, 6 }, { kCompRelease, 80 },
-        { kCompMakeup, 0.0f }, { kCompMix, style.compressorMix }, { kLimiterEnabled, 1 },
-        { kLimiterCeiling, -1.0f }, { kLimiterRelease, 18 }, { kReverbSize, style.roomSize },
-        { kReverbDecay, style.roomMs }, { kReverbDamp, .42f }, { kReverbGate, style.roomGate },
-        { kReverbMix, hat.roomMix }, { kReverseMode, 0 }, { kReverseMix, 0 },
+        { kCompMakeup, 0.0f }, { kCompMix, compMix }, { kLimiterEnabled, 1 },
+        { kLimiterCeiling, -1.0f }, { kLimiterRelease, 18 }, { kReverbSize, roomSize },
+        { kReverbDecay, roomMs }, { kReverbDamp, .42f }, { kReverbGate, style.roomGate },
+        { kReverbMix, hat.roomMix }, { kReverseMode, static_cast<float>(reverseMode) }, { kReverseMix, reverseMix },
         { kEqLowFreq, 90.0f }, { kEqLowDb, 0.0f }, { kEqMidFreq, params::eqNoteToHz(83) }, { kEqMidDb, 0.0f },
         { kEqHighFreq, 9000.0f }, { kEqHighDb, highTilt }, { kStereoWidth, 1.0f }, { kOutputGain, hat.outGain }
     } };
@@ -155,7 +251,7 @@ FactoryPreset makePreset(const Hat& hat, const Character& style) {
         || id == kClickFreq || id == kBodyLevel || id == kBodyTone || id == kBodyDecay
         || id == kKeyTracking) return 0;
     if (id == kAmpEnabled || id == kAmpAttack || id == kAmpDecay || id == kAmpSustain || id == kAmpRelease) return 1;
-    if (id == kNoiseType || id == kNoiseAttack || id == kNoiseHold || id == kNoiseDecay || id == kNoiseCurve
+    if (id == kNoiseType || id == kExtraAirType || id == kNoiseAttack || id == kNoiseHold || id == kNoiseDecay || id == kNoiseCurve
         || id == kNoiseHPF || id == kNoiseLPF || id == kNoiseStereoWidth || id == kNoiseLevel) return 2;
     if (id == kDistType || id == kDistDrive || id == kDistTone || id == kDistMix) return 3;
     if (id == kCompThresh || id == kCompRatio || id == kCompAttack || id == kCompRelease || id == kCompMakeup
@@ -173,9 +269,32 @@ FactoryPreset makePreset(const Hat& hat, const Character& style) {
 const std::vector<FactoryPreset>& factoryPresets() {
     static const auto presets = [] {
         std::vector<FactoryPreset> result;
-        result.reserve(kDefinitions.size());
+        result.reserve(kFactoryProgramCount);
         std::ranges::transform(kDefinitions, std::back_inserter(result),
                                [](const Hat& hat) { return makePreset(hat, kStyles[hat.style]); });
+        for (const auto& patch : kExpandedHats) {
+            auto hat = kDefinitions[patch.base];
+            hat.name = patch.name;
+            hat.texture = patch.texture;
+            hat.airMs = patch.duration;
+            hat.highpass = patch.highpass;
+            hat.lowpass = patch.lowpass;
+            hat.hissColor = patch.brightness;
+            hat.hissDensity = patch.density;
+            hat.width = patch.width;
+            hat.curve = patch.curve;
+            hat.attack = patch.attack;
+            hat.bodyLevel = patch.bodyLevel;
+            hat.bodyTone = patch.bodyTone;
+            hat.bodyMs = patch.bodyMs;
+            hat.chickType = patch.chickType;
+            hat.strikes = patch.strikes;
+            hat.bounce = patch.bounce;
+            hat.roomMix = patch.roomMix;
+            hat.echoMix = patch.echoMix;
+            hat.outGain = patch.outGain;
+            result.push_back(makePreset(hat, kStyles[hat.style], &patch));
+        }
         return result;
     }();
     return presets;

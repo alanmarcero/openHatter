@@ -42,6 +42,7 @@ Knob::Knob(Apvts& state, const juce::String& parameterId, const juce::String& ti
 
     title_.setText(title, juce::dontSendNotification);
     title_.setFont(juce::FontOptions(12.5f, juce::Font::bold));
+    title_.setMinimumHorizontalScale(0.75f);
     title_.setJustificationType(juce::Justification::centred);
     title_.setColour(juce::Label::textColourId, theme::kTextDim);
     addAndMakeVisible(title_);
@@ -98,6 +99,7 @@ DualEqKnob::DualEqKnob(Apvts& state, const juce::String& freqId, const juce::Str
     : state_(state), freqId_(freqId), dbId_(dbId), dbAccent_(dbAccent), freqAccent_(freqAccent) {
     title_.setText(title, juce::dontSendNotification);
     title_.setFont(juce::FontOptions(12.5f, juce::Font::bold));
+    title_.setMinimumHorizontalScale(0.75f);
     title_.setJustificationType(juce::Justification::centred);
     title_.setColour(juce::Label::textColourId, theme::kTextDim);
     addAndMakeVisible(title_);
@@ -412,6 +414,7 @@ Choice::Choice(Apvts& state, const juce::String& parameterId, const juce::String
 
     title_.setText(title, juce::dontSendNotification);
     title_.setFont(juce::FontOptions(12.5f, juce::Font::bold));
+    title_.setMinimumHorizontalScale(0.75f);
     title_.setJustificationType(juce::Justification::centred);
     title_.setColour(juce::Label::textColourId, theme::kTextDim);
     addAndMakeVisible(title_);
@@ -465,6 +468,7 @@ void Toggle::setTooltip(const juce::String& text) {
 SectionLockButton::SectionLockButton(const juce::String& sectionName, juce::Colour accent,
                                      std::function<bool()> isLocked, std::function<void(bool)> setLocked)
     : section_(sectionName), isLocked_(std::move(isLocked)), setLocked_(std::move(setLocked)) {
+    button_.getProperties().set("midiActionId", "section:" + sectionName);
     button_.setToggleable(true);
     button_.setColour(juce::TextButton::buttonOnColourId, accent);
     button_.setColour(juce::TextButton::textColourOffId, accent);

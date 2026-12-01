@@ -150,7 +150,7 @@ public:
 
 private:
     void timerCallback() override;
-    juce::TextButton button_;
+    MidiCcPopupGuard<juce::TextButton> button_;
     juce::String section_;
     std::function<bool()> isLocked_;
     std::function<void(bool)> setLocked_;

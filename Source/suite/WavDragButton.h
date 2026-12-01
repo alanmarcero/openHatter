@@ -1,12 +1,13 @@
 #pragma once
 
+#include "MidiCcControls.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 
 namespace suite {
 
 // Starts an external file drag. The callback writes the WAV before the drag begins.
-class WavDragButton : public juce::TextButton {
+class WavDragButton : public MidiCcPopupGuard<juce::TextButton> {
 public:
     explicit WavDragButton(std::function<juce::File()> makeFile);
 

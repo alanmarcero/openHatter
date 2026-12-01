@@ -46,6 +46,10 @@ PresetBrowser::PresetBrowser(PresetLibrary& library, Style style)
         button->setColour(juce::TextButton::buttonOnColourId, style_.accent);
         addAndMakeVisible(button);
     }
+    favoritesBtn_.getProperties().set("midiActionId", "favorites");
+    saveBtn_.getProperties().set("midiActionId", "save");
+    renameBtn_.getProperties().set("midiActionId", "rename");
+    deleteBtn_.getProperties().set("midiActionId", "delete");
     favoritesBtn_.setTitle("Favorites only");
     favoritesBtn_.getProperties().set("fontSize", 15.5f);
     saveBtn_.setTitle("Save preset");
@@ -217,6 +221,8 @@ void PresetBrowser::paintListBoxItem(int row, juce::Graphics& g, int width, int 
 }
 
 void PresetBrowser::listBoxItemClicked(int row, const juce::MouseEvent& event) {
+    if (event.mods.isPopupMenu())
+        return;
     if (event.x <= 36)
         toggleFavorite(row);
     else

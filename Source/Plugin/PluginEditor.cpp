@@ -36,6 +36,8 @@ suite::Style editorStyle() {
                                                            juce::Component& root,
                                                            const juce::AudioProcessorValueTreeState& apvts) {
     for (auto* current = target; current != nullptr && current != &root; current = current->getParentComponent()) {
+        if (current->getProperties().getWithDefault("lockParamId", "").toString() == openhatter::params::kPreset)
+            return { openhatter::params::kPreset, openhatter::params::kPresetBank };
         if (auto* eq = dynamic_cast<openhatter::ui::DualEqKnob*>(current))
             return { eq->dbId(), eq->freqId() };
         if (const auto id = directParamId(*current, apvts); id.isNotEmpty())
@@ -148,7 +150,12 @@ std::vector<OpenHatterEditor::LockOverlay::Badge> OpenHatterEditor::LockOverlay:
                 continue;
             }
             if (const auto id = directParamId(*child, processor_.parameters); id.isNotEmpty()) {
-                if (processor_.isParamLocked(id)) {
+                const bool bankLocked = id == openhatter::params::kPreset
+                    && processor_.isParamLocked(openhatter::params::kPresetBank);
+                if (processor_.isParamLocked(id) || bankLocked) {
+                    const auto badgeId = processor_.isParamLocked(id)
+                        ? id
+                        : juce::String(openhatter::params::kPresetBank);
                     auto* host = child;
                     if (auto* parentKnob = dynamic_cast<openhatter::ui::Knob*>(child->getParentComponent()))
                         host = parentKnob;
@@ -160,7 +167,7 @@ std::vector<OpenHatterEditor::LockOverlay::Badge> OpenHatterEditor::LockOverlay:
                         box.setX(area.getRight() - 30.0f);
                     else if (dynamic_cast<juce::Button*>(host) != nullptr)
                         box = { area.getRight() - 19.0f, area.getY() + 4.0f, 14.0f, 14.0f };
-                    badges.push_back({ box, id, theme::kAccentBrass });
+                    badges.push_back({ box, badgeId, theme::kAccentBrass });
                 }
                 continue;
             }
@@ -215,6 +222,8 @@ OpenHatterEditor::LockMouseListener::LockMouseListener(OpenHatterProcessor& proc
 void OpenHatterEditor::LockMouseListener::mouseDown(const juce::MouseEvent& event) {
     if (!event.mods.isPopupMenu() || event.eventComponent == nullptr)
         return;
+    if (dynamic_cast<juce::TextEditor*>(event.eventComponent) != nullptr)
+        return;
     auto* component = event.eventComponent;
     while (component != nullptr && component != &root_) {
         if (auto* eq = dynamic_cast<openhatter::ui::DualEqKnob*>(component)) {
@@ -224,9 +233,16 @@ void OpenHatterEditor::LockMouseListener::mouseDown(const juce::MouseEvent& even
         }
         component = component->getParentComponent();
     }
-    const auto targets = resolveLockTargets(event.eventComponent, root_, processor_.parameters);
-    if (targets.empty())
+    const auto action = event.eventComponent->getProperties().getWithDefault("midiActionId", "").toString();
+    if (action.isNotEmpty()) {
+        processor_.midiCc.showActionMenu(action, *event.eventComponent);
         return;
+    }
+    const auto targets = resolveLockTargets(event.eventComponent, root_, processor_.parameters);
+    if (targets.empty()) {
+        processor_.midiCc.showAllParametersMenu(*event.eventComponent);
+        return;
+    }
 
     auto spec = buildLockMenuSpec(targets, processor_);
     if (spec.itemParams.empty())
@@ -285,6 +301,14 @@ OpenHatterEditor::OpenHatterEditor(OpenHatterProcessor& processorToEdit)
     presetBrowser_.refresh();
     presetBox_.setName("Preset");
     presetBox_.setTitle("Preset");
+    prevPresetBtn_.getProperties().set("midiActionId", "previous");
+    nextPresetBtn_.getProperties().set("midiActionId", "next");
+    auditionBtn_.getProperties().set("midiActionId", "preview");
+    hatTab_.getProperties().set("midiActionId", "pageHat");
+    layersTab_.getProperties().set("midiActionId", "pageLayers");
+    patternTab_.getProperties().set("midiActionId", "pagePattern");
+    effectsTab_.getProperties().set("midiActionId", "pageEffects");
+    detailBtn_.getProperties().set("midiActionId", "advanced");
     prevPresetBtn_.setName("Previous");
     nextPresetBtn_.setName("Next");
     prevPresetBtn_.setTitle("Previous preset");
@@ -394,7 +418,29 @@ OpenHatterEditor::~OpenHatterEditor() {
     setLookAndFeel(nullptr);
 }
 
+bool OpenHatterEditor::performMidiAction(const juce::String& id) {
+    if (id == "export") {
+        const auto file = processor_.createHatWavFile();
+        if (file.existsAsFile()) file.revealToUser();
+        return true;
+    }
+    if (!presetBrowser_.isVisible() && (id == "favorites" || id == "save" || id == "rename" || id == "delete"))
+        return true;
+    const auto find = [&id](auto&& self, juce::Component& component) -> juce::Button* {
+        if (component.getProperties().getWithDefault("midiActionId", "").toString() == id)
+            return dynamic_cast<juce::Button*>(&component);
+        for (auto* child : component.getChildren()) if (auto* button = self(self, *child)) return button;
+        return nullptr;
+    };
+    if (auto* button = find(find, content_)) {
+        if (button->isEnabled()) button->triggerClick();
+        return true;
+    }
+    return false;
+}
+
 bool OpenHatterEditor::canLockParameterInUi(const juce::String& paramId) const {
+    if (paramId == openhatter::params::kPresetBank) return true;
     return hasParamInTree(content_, paramId, processor_.parameters);
 }
 

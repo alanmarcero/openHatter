@@ -27,6 +27,7 @@ inline constexpr const char* kAmpRelease = "amp_release";
 
 // Air Sizzle & Shimmer Hiss
 inline constexpr const char* kNoiseType = "noise_type";
+inline constexpr const char* kExtraAirType = "extra_air_type";
 inline constexpr const char* kNoiseAttack = "noise_attack";
 inline constexpr const char* kNoiseHold = "noise_hold";
 inline constexpr const char* kNoiseDecay = "noise_decay";
@@ -89,6 +90,7 @@ inline constexpr const char* kEqMidDb = "eq_mid_db";
 inline constexpr const char* kEqHighFreq = "eq_high_freq";
 inline constexpr const char* kEqHighDb = "eq_high_db";
 inline constexpr const char* kPreset = "preset";
+inline constexpr const char* kPresetBank = "preset_bank";
 inline constexpr const char* kRollEnabled = "roll_enabled";
 inline constexpr const char* kRollDivision = "roll_division";
 

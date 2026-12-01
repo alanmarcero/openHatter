@@ -22,7 +22,9 @@ enum class NoiseType {
     AnalogMetal = 4,
     BronzeCymbal = 5,
     SupersawSizzle = 6,
-    CombWash = 7
+    CombWash = 7,
+    PulseStack = 8,
+    DigitalMetal = 9
 };
 
 enum class ChickType {

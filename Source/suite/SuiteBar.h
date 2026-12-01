@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WavDragButton.h"
+#include "MidiCcControls.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace suite {
@@ -17,8 +18,8 @@ public:
     std::function<void()> onUndo, onRedo, onShowA, onShowB, onCopyAToB, onCopyBToA, onPresets;
 
 private:
-    juce::TextButton undo_{ "Undo" }, redo_{ "Redo" };
-    juce::TextButton a_{ "A" }, b_{ "B" }, aToB_{ "A to B" }, bToA_{ "B to A" }, presets_{ "Presets" };
+    MidiCcPopupGuard<juce::TextButton> undo_{ "Undo" }, redo_{ "Redo" };
+    MidiCcPopupGuard<juce::TextButton> a_{ "A" }, b_{ "B" }, aToB_{ "A to B" }, bToA_{ "B to A" }, presets_{ "Presets" };
     WavDragButton drag_;
 };
 

@@ -49,6 +49,7 @@ EdmLookAndFeel::EdmLookAndFeel() {
     setColour(juce::PopupMenu::highlightedBackgroundColourId, theme::kTrack);
     setColour(juce::PopupMenu::highlightedTextColourId, theme::kAccentCyan);
     setColour(juce::TextButton::buttonColourId, theme::kKnobBody);
+    setColour(juce::TextButton::buttonOnColourId, theme::kAccentAqua);
     setColour(juce::TextButton::textColourOffId, theme::kText);
     setColour(juce::TextButton::textColourOnId, theme::kBackground);
 }

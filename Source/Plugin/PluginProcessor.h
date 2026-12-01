@@ -70,6 +70,7 @@ public:
     [[nodiscard]] bool canUndo() const;
     [[nodiscard]] bool canRedo() const;
 
+    void dispatchMidiActions();
     [[nodiscard]] int abSlot() const noexcept { return ab_.active(); }
     void selectAbSlot(int slot);
     // Copies the named slot onto the other slot. Hearing stays on the slot already selected.
@@ -115,6 +116,8 @@ public:
 
 private:
     void timerCallback() override;
+    void syncPresetFromParameters();
+    [[nodiscard]] int readProgramIndexFromParameters() const noexcept;
     int lastMidiPreset_ = -1;
     void parameterChanged(const juce::String& parameterID, float newValue) override;
     void handleAsyncUpdate() override;
@@ -143,6 +146,8 @@ private:
     std::atomic<bool> legacySound_{ false };
     std::atomic<bool> presetEdited_{ false };
     std::atomic<bool> restoring_{ false };
+    std::atomic<bool> settingProgram_{ false };
+    std::atomic<bool> hostPresetPending_{ false };
     std::atomic<bool> lockWasOn_{ false };
     std::atomic<bool> lockRenderPending_{ false };
     std::atomic<bool> clearLockRequested_{ false };

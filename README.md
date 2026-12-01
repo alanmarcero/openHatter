@@ -6,13 +6,15 @@
 
 All of these plugins are in beta. The macOS and Linux builds are not up to date, so the Windows build is the one to use for now. A plugin can change dramatically from one release to the next, but the goal is for each one to keep getting better.
 
-openHatter is a spun-bronze and air hi-hat synthesizer built for trance and club drums. Pair an eight-mode hiss engine and bronzed modal shell resonators with a pitch-tracking stick strike, one-shot open tails up to 2.4 seconds, or held synth notes.
+openHatter is a spun-bronze and air hi-hat synthesizer built for trance and club drums. Pair a ten-mode hiss engine and bronzed modal shell resonators with a pitch-tracking stick strike, one-shot open tails up to 2.4 seconds, or held synth notes.
 
 ![Native openHatter editor showing the selected hat, hiss and body decay bars, MIDI monitor and controls for hiss, bronze body and stick layers](docs/screenshots/preview.png)
 
+The **More air models** selector adds Pulse Stack and Digital Metal. Set it to Off to use the original Air type selector. See the [hat technique review](docs/hat-techniques.md) for the source techniques and coverage.
+
 ## Find a hat
 
-Choose a factory hat under **Preset** or step through the bank with **Previous** and **Next**. The box names the loaded factory or user preset and adds an asterisk after the first edit. **Preview hat** plays a one-shot at the last incoming pitch, or C4 before the first note. The 56 factory sounds span six dance styles led by **24 Uplifting Trance** presets alongside 8 Rolling, 8 Progressive, 6 Psy, 5 Tech, and 5 Classic hats.
+Choose a factory hat under **Preset** or step through the bank with **Previous** and **Next**. The box names the loaded factory or user preset and adds an asterisk after the first edit. **Preview hat** plays a one-shot at the last incoming pitch, or C4 before the first note. The 112 factory sounds cover 13 styles, including House, Garage, Breaks, Electro, Dub, Minimal, and Hard Dance. The original 56 program slots remain in place.
 
 | Style | Try | What to listen for |
 | --- | --- | --- |
@@ -22,6 +24,13 @@ Choose a factory hat under **Preset** or step through the bank with **Previous**
 | Psy | Spectral Orbit | Modulated comb shimmer and pitched laser transient |
 | Tech | Industrial Bronze | Tight, saturated mid-bronze punch |
 | Classic | 909 Full Bronze | Thick analog-machine open cymbals with long ring |
+| House | Open Floor / Velvet Offbeat | Warm pulse-stack and smooth offbeat club hats |
+| Garage | Skipping Pulse / Swing Shaker | Bounced UKG shuffles, tight ghost ticks, and swung shakers |
+| Breaks | Broken Bronze / Reverse Edge | Punchy breakbeat cymbals and synced reverse swells |
+| Electro | Digital Tick / Diode Air | Quantized 6-bit hats, laser contacts, and diode-driven air |
+| Dub | Echo Wash / Tape Air | Tape-saturated hits with dotted-sixteenth echo and spring tails |
+| Minimal | Fine Tick / Dry Contact | Ultra-short dry clicks and thin metallic accents |
+| Hard Dance | Clipped Air / Heavy Ride | Hard-clipped offbeats and driving rides |
 
 ## Shape the hit
 
@@ -37,7 +46,7 @@ Open **Envelope** and select **Hold notes**. Attack brings the air in, decay set
 
 ## Performance and effects
 
-On **Performance**, set separate velocity curves for air, stick and reverb. Each curve is drawn above its knob: below 1.00 lifts soft hits, and above 1.00 makes them quieter. A note-off on the choke note (F#2, note 42, by default) or a high value on the choke CC (4) closes a ringing hat. **Learn** under either control sets it from the next note or controller you send. CC 7 controls output volume and CC 74 controls air brightness. **Roll on** repeats the last hit at host-synced eighth, sixteenth or thirty-second notes. Set swing and a fourth-hit accent. Rolls pause with the host and end on a choke.
+On **Performance**, set separate velocity curves for air, stick and reverb. Each curve is drawn above its knob: below 1.00 lifts soft hits, and above 1.00 makes them quieter. A note-off on the choke note (F#2, note 42, by default) or a high value on the choke CC (4) closes a ringing hat. **Learn** under either control sets it from the next note or controller you send. CC 7 controls output volume and CC 74 controls air brightness unless reassigned. Right-click any parameter control to lock it or assign a MIDI CC, or right-click any editor button (preview, preset navigation, undo/redo, A/B, preset browser, WAV export, page tabs, advanced view, and section locks) to map a MIDI CC trigger. **Roll on** repeats the last hit at host-synced eighth, sixteenth or thirty-second notes. Set swing and a fourth-hit accent. Rolls pause with the host and end on a choke.
 
 On **Effects**, shape the exciter, parallel compressor and reverb, or add a synced reverse swell. Output EQ, master width, output gain and limiting live on the **Hat** page under **Output**. Three optional stereo buses carry air, stick and reverb for separate mixing. They include output gain and bypass shared effects and master width.
 

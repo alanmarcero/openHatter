@@ -4,6 +4,7 @@
 #include "PluginEditor.h"
 #include "Presets.h"
 #include <algorithm>
+#include <cmath>
 #include <ranges>
 #include <string_view>
 
@@ -32,11 +33,13 @@ OpenHatterProcessor::OpenHatterProcessor()
             return state;
         },
         [this](const juce::ValueTree& state) {
+            restoring_ = true;
             parameters.replaceState(state.createCopy());
+            restoring_ = false;
+            hostPresetPending_.store(false);
             legacySound_.store(static_cast<bool>(state.getProperty("legacy_sound")));
             presetEdited_.store(static_cast<bool>(state.getProperty("preset_edited")));
-            if (auto* presetParam = parameters.getRawParameterValue(openhatter::params::kPreset))
-                currentProgram_ = std::clamp(static_cast<int>(*presetParam), 0, getNumPrograms() - 1);
+            currentProgram_ = readProgramIndexFromParameters();
         },
         [this] { return static_cast<size_t>(ab_.active()); });
     setCurrentProgram(0);
@@ -56,13 +59,74 @@ OpenHatterProcessor::~OpenHatterProcessor() {
     });
 }
 
-void OpenHatterProcessor::timerCallback() {
+int OpenHatterProcessor::readProgramIndexFromParameters() const noexcept {
+    const auto* presetParam = parameters.getRawParameterValue(openhatter::params::kPreset);
+    if (presetParam == nullptr)
+        return currentProgram_.load();
+    const auto* bankParam = parameters.getRawParameterValue(openhatter::params::kPresetBank);
+    const int bank = bankParam != nullptr ? static_cast<int>(std::lround(bankParam->load())) : 0;
+    return std::clamp(static_cast<int>(std::lround(presetParam->load())) + 56 * bank, 0,
+                      static_cast<int>(openhatter::presets::factoryPresets().size()) - 1);
+}
+
+void OpenHatterProcessor::syncPresetFromParameters() {
     const auto preset = midiCc.overrideFor(openhatter::params::kPreset);
-    const int index = preset ? static_cast<int>(*preset) : -1;
-    if (index >= 0 && index != lastMidiPreset_ && index != getCurrentProgram())
-        setCurrentProgram(index);
-    lastMidiPreset_ = index;
+    const auto bank = midiCc.overrideFor(openhatter::params::kPresetBank);
+    const bool hostChanged = hostPresetPending_.exchange(false);
+    if (!preset && !bank && !hostChanged) {
+        lastMidiPreset_ = -1;
+        return;
+    }
+    const auto* rawPreset = parameters.getRawParameterValue(openhatter::params::kPreset);
+    const auto* rawBank = parameters.getRawParameterValue(openhatter::params::kPresetBank);
+    const int slot = preset ? static_cast<int>(std::lround(*preset))
+                            : (hostChanged && rawPreset != nullptr ? static_cast<int>(std::lround(rawPreset->load()))
+                                                                   : getCurrentProgram() % 56);
+    const int bankIndex = bank ? static_cast<int>(std::lround(*bank))
+                               : (rawBank != nullptr ? static_cast<int>(std::lround(rawBank->load())) : 0);
+    const int index = std::clamp(slot + 56 * bankIndex, 0, getNumPrograms() - 1);
+    const bool midiTriggered = preset.has_value() || bank.has_value();
+    if ((hostChanged || (midiTriggered && index != lastMidiPreset_)) && index != getCurrentProgram()) {
+        if (!isParamLocked(openhatter::params::kPreset) && !isParamLocked(openhatter::params::kPresetBank))
+            setCurrentProgram(index);
+    }
+    lastMidiPreset_ = midiTriggered ? index : -1;
+}
+
+void OpenHatterProcessor::timerCallback() {
+    dispatchMidiActions();
     serviceLockIn();
+}
+
+void OpenHatterProcessor::dispatchMidiActions() {
+    syncPresetFromParameters();
+    juce::String id;
+    while (midiCc.popAction(id)) {
+        if (auto* editor = dynamic_cast<OpenHatterEditor*>(getActiveEditor()))
+            if (editor->performMidiAction(id)) continue;
+        if (id == "next" || id == "previous") {
+            const int step = id == "next" ? 1 : -1;
+            setCurrentProgram((getCurrentProgram() + step + getNumPrograms()) % getNumPrograms());
+        } else if (id == "undo") undo();
+        else if (id == "redo") redo();
+        else if (id == "slotA") selectAbSlot(0);
+        else if (id == "slotB") selectAbSlot(1);
+        else if (id == "copyA") copyAbSlot(0, 1);
+        else if (id == "copyB") copyAbSlot(1, 0);
+        else if (id == "export") {
+            const auto file = createHatWavFile();
+            if (file.existsAsFile()) file.revealToUser();
+        } else {
+            const std::array<std::pair<const char*, PresetSection>, 7> sections{{
+                {"section:Articulation", PresetSection::articulation}, {"section:Air", PresetSection::air},
+                {"section:Envelope", PresetSection::envelope}, {"section:Exciter", PresetSection::exciter},
+                {"section:Dynamics", PresetSection::dynamics}, {"section:Space", PresetSection::spaceAndOutput},
+                {"section:Output", PresetSection::output}
+            }};
+            for (const auto& [name, section] : sections)
+                if (id == name) setSectionLocked(section, !isSectionLocked(section));
+        }
+    }
 }
 
 void OpenHatterProcessor::prepareToPlay(double sampleRate, int) {
@@ -181,6 +245,7 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
             }
         }
 
+        if (midiCc.takePreview()) audition = true;
         if (audition) {
             audition = false;
             appendTrigger({
@@ -264,15 +329,23 @@ void OpenHatterProcessor::setCurrentProgram(int index) {
     const auto& presets = openhatter::presets::factoryPresets();
     if (index >= 0 && index < static_cast<int>(presets.size())) {
         const auto lockedParams = paramLockSnapshot();
-        const bool presetLocked = lockedParams.contains(openhatter::params::kPreset);
+        const bool presetLocked = lockedParams.contains(openhatter::params::kPreset)
+            || lockedParams.contains(openhatter::params::kPresetBank);
         if (!presetLocked)
             currentProgram_ = index;
         parameterUndo_->beginChange();
+        settingProgram_.store(true);
         openhatter::presets::apply(presets[static_cast<size_t>(index)], parameters, sectionLockSnapshot(), lockedParams);
         if (!presetLocked) {
+            midiCc.clearOverrideFor(openhatter::params::kPresetBank);
+            midiCc.clearOverrideFor(openhatter::params::kPreset);
+            if (auto* bank = parameters.getParameter(openhatter::params::kPresetBank))
+                bank->setValueNotifyingHost(bank->convertTo0to1(static_cast<float>(index / 56)));
             if (auto* param = parameters.getParameter(openhatter::params::kPreset))
-                param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(index)));
+                param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(index % 56)));
         }
+        hostPresetPending_.store(false);
+        settingProgram_.store(false);
         setLoadedPreset({});
         parameterUndo_->endChange();
     }
@@ -291,7 +364,6 @@ void OpenHatterProcessor::getStateInformation(juce::MemoryBlock& destData) {
     std::ranges::for_each(std::views::iota(size_t{0}, sectionLocks_.size()), [&](size_t i) {
         state.setProperty("section_lock_" + juce::String(i), sectionLocks_[i].load(std::memory_order_relaxed), nullptr);
     });
-    state.setProperty("locked_params", encodeLockedParams(), nullptr);
     state.setProperty("locked_params", encodeLockedParams(), nullptr);
     const auto wav = copyHostLockedWav();
     if (!wav.empty())
@@ -470,12 +542,17 @@ juce::String OpenHatterProcessor::activeUserPreset() const {
 
 void OpenHatterProcessor::loadUserPreset(const juce::ValueTree& state, const juce::String& name) {
     std::vector<std::pair<juce::String, float>> values;
+    bool hasExtraAir = false;
     for (const auto& child : state) {
         const auto id = child.getProperty("id").toString();
-        if (id.isEmpty() || id == openhatter::params::kPreset || id == openhatter::params::kLockIn)
+        if (id.isEmpty() || id == openhatter::params::kPreset || id == openhatter::params::kPresetBank || id == openhatter::params::kLockIn)
             continue;
+        if (id == openhatter::params::kExtraAirType)
+            hasExtraAir = true;
         values.emplace_back(id, static_cast<float>(child.getProperty("value")));
     }
+    if (!hasExtraAir)
+        values.emplace_back(openhatter::params::kExtraAirType, 0.0f);
     parameterUndo_->beginChange();
     openhatter::presets::applyValues(values, parameters, sectionLockSnapshot(), paramLockSnapshot());
     setLoadedPreset(name);
@@ -509,7 +586,7 @@ juce::ValueTree OpenHatterProcessor::currentPresetTree() {
     std::vector<juce::ValueTree> drop;
     for (const auto& child : tree) {
         const auto id = child.getProperty("id").toString();
-        if (id == openhatter::params::kPreset || id == openhatter::params::kLockIn)
+        if (id == openhatter::params::kPreset || id == openhatter::params::kPresetBank || id == openhatter::params::kLockIn)
             drop.push_back(child);
     }
     for (const auto& child : drop)
@@ -518,8 +595,16 @@ juce::ValueTree OpenHatterProcessor::currentPresetTree() {
 }
 
 void OpenHatterProcessor::parameterChanged(const juce::String& parameterID, float newValue) {
-    if (restoring_ || parameterID == openhatter::params::kPreset)
+    if (restoring_)
         return;
+    if (parameterID == openhatter::params::kPreset || parameterID == openhatter::params::kPresetBank) {
+        if (!settingProgram_.load()) {
+            hostPresetPending_.store(true);
+            if (juce::MessageManager::getInstanceWithoutCreating() != nullptr)
+                triggerAsyncUpdate();
+        }
+        return;
+    }
     if (parameterID != openhatter::params::kLockIn) {
         presetEdited_.store(true);
         return;
@@ -530,10 +615,12 @@ void OpenHatterProcessor::parameterChanged(const juce::String& parameterID, floa
         lockRenderPending_.store(true);
     if (!want && was)
         clearLockRequested_.store(true);
-    triggerAsyncUpdate();
+    if (juce::MessageManager::getInstanceWithoutCreating() != nullptr)
+        triggerAsyncUpdate();
 }
 
 void OpenHatterProcessor::handleAsyncUpdate() {
+    syncPresetFromParameters();
     if (clearLockRequested_.exchange(false))
         clearLockedWav();
     serviceLockIn();
@@ -560,6 +647,7 @@ void OpenHatterProcessor::applyBinaryState(const void* data, int sizeInBytes, bo
     restoring_ = true;
     parameters.replaceState(state);
     restoring_ = false;
+    hostPresetPending_.store(false);
 
     const int catalog = static_cast<int>(state.getProperty("preset_catalog_version", 0));
     if (catalog < 6) {
@@ -581,8 +669,7 @@ void OpenHatterProcessor::applyBinaryState(const void* data, int sizeInBytes, bo
                                std::memory_order_relaxed);
     });
     restoreLockedParams(state.getProperty("locked_params", "").toString());
-    if (auto* presetParam = parameters.getRawParameterValue(openhatter::params::kPreset))
-        currentProgram_ = std::clamp(static_cast<int>(*presetParam), 0, getNumPrograms() - 1);
+    currentProgram_ = readProgramIndexFromParameters();
     presetEdited_.store(static_cast<bool>(state.getProperty("preset_edited", false)));
 
     if (hadWav && wavBlock.getSize() > 0) {
@@ -621,7 +708,6 @@ juce::MemoryBlock OpenHatterProcessor::captureSlotState() {
     std::ranges::for_each(std::views::iota(size_t{0}, sectionLocks_.size()), [&](size_t i) {
         state.setProperty("section_lock_" + juce::String(i), sectionLocks_[i].load(std::memory_order_relaxed), nullptr);
     });
-    state.setProperty("locked_params", encodeLockedParams(), nullptr);
     state.setProperty("locked_params", encodeLockedParams(), nullptr);
     const auto wav = copyHostLockedWav();
     if (!wav.empty())
