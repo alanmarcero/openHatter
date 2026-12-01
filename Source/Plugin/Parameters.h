@@ -5,6 +5,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <utility>
 
+class MidiCcMapping;
+
 namespace openhatter::params {
 
 // Stick Bounce / Pre-Chick Articulation
@@ -112,6 +114,7 @@ float parseEqNoteOrHz(const juce::String& text, int minMidi, int maxMidi);
 inline constexpr int kMiddleCOctave = 4;
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
-openhatter::core::EngineSettings readSettings(const juce::AudioProcessorValueTreeState& apvts);
+openhatter::core::EngineSettings readSettings(const juce::AudioProcessorValueTreeState& apvts,
+                                     const MidiCcMapping* midiCc = nullptr);
 
 } // namespace openhatter::params

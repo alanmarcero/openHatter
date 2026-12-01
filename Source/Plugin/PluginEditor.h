@@ -70,7 +70,7 @@ private:
     juce::TextButton hatTab_{ "Hat" }, layersTab_{ "Layers" }, patternTab_{ "Pattern" }, effectsTab_{ "Effects" };
     juce::TextButton detailBtn_{ "Advanced controls" };
     suite::SuiteBar suiteBar_;
-    juce::TextButton lockBtn_{ "Lock in" };
+    MidiCcPopupGuard<juce::TextButton> lockBtn_{ "Lock in" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lockAttachment_;
     openhatter::ui::MidiMonitorPanel midiPanel_;
     openhatter::ui::HatSynthPanel synthPanel_;
@@ -82,6 +82,8 @@ private:
     LockMouseListener lockMouseListener_;
     juce::TooltipWindow tooltipWindow_;
     Page page_ = Page::hat;
+
+    MidiCcControlBindings midiCcControls_{processor_.parameters, processor_.midiCc};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenHatterEditor)
 };

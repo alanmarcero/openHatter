@@ -340,6 +340,8 @@ void HatEngine::process(
     if (settings.bypass || numChannels < 2 || channels == nullptr || numSamples <= 0) {
         return;
     }
+    if (!settings.useLegacyCcVolume) ccVolume_ = 1.0f;
+    if (!settings.useLegacyCcBrightness) ccBrightness_ = 1.0f;
 
     const bool hasHostPosition = transport.ppqPosition && std::isfinite(*transport.ppqPosition);
     double ppq = hasHostPosition ? *transport.ppqPosition : fallbackPpq_;
@@ -370,9 +372,9 @@ void HatEngine::process(
     for (int sample = 0; sample < numSamples; ++sample) {
         while (ccIdx < static_cast<int>(controlChanges.size()) && controlChanges[ccIdx].sampleOffset <= sample) {
             const auto& cc = controlChanges[ccIdx++];
-            if (cc.controller == 7) {
+            if (cc.controller == 7 && settings.useLegacyCcVolume) {
                 ccVolume_ = static_cast<float>(cc.value) / 127.0f;
-            } else if (cc.controller == 74) {
+            } else if (cc.controller == 74 && settings.useLegacyCcBrightness) {
                 ccBrightness_ = static_cast<float>(cc.value) / 127.0f;
             } else if (cc.controller == 120 || cc.controller == 123) {
                 synth_.reset();

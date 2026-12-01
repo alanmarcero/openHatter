@@ -314,13 +314,27 @@ EnvelopePanel::EnvelopePanel(OpenHatterProcessor& processor)
         button->setColour(juce::TextButton::buttonOnColourId, theme::kAccentAqua);
         addAndMakeVisible(button);
     });
-    oneShot_.onClick = [this] { gateAttachment_.setValueAsCompleteGesture(0.0f); };
-    holdNotes_.onClick = [this] { gateAttachment_.setValueAsCompleteGesture(1.0f); };
+    oneShot_.onClick = [this] {
+        processor_.midiCc.clearOverrideFor(params::kAmpEnabled);
+        gateAttachment_.setValueAsCompleteGesture(0.0f);
+    };
+    holdNotes_.onClick = [this] {
+        processor_.midiCc.clearOverrideFor(params::kAmpEnabled);
+        gateAttachment_.setValueAsCompleteGesture(1.0f);
+    };
     std::ranges::for_each(std::array{ &attack_, &decay_, &sustain_, &release_ }, [this](Knob* knob) {
         addAndMakeVisible(knob);
         knob->slider().onValueChange = [this] { repaint(); };
     });
     gateAttachment_.sendInitialUpdate();
+}
+
+void EnvelopePanel::refreshMidiCc() {
+    const bool hold = processor_.midiCc.valueFor(params::kAmpEnabled) > 0.5f;
+    if (hold == holdNotes_.getToggleState()) return;
+    holdNotes_.setToggleState(hold, juce::dontSendNotification);
+    oneShot_.setToggleState(!hold, juce::dontSendNotification);
+    repaint();
 }
 
 EnvelopePanel::EnvelopeGeometry EnvelopePanel::computeGeometry() const noexcept {

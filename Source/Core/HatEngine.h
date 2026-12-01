@@ -53,6 +53,8 @@ struct HatEffectSettings {
 struct EngineSettings {
     HatSynthSettings synth{};
     HatEffectSettings effects{};
+    bool useLegacyCcVolume = true;
+    bool useLegacyCcBrightness = true;
     bool rollEnabled = false;
     int rollDivision = 1; // 0 = 1/8, 1 = 1/16, 2 = 1/32
     bool bypass = false;

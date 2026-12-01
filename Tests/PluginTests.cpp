@@ -1840,11 +1840,22 @@ TEST_CASE("Every RangedAudioParameter can be locked, persists across state resto
     // Verify right-click lock menu text for unlocked vs locked + "Unlock all".
     auto* firstParam = dynamic_cast<juce::RangedAudioParameter*>(processor.getParameters().getFirst());
     REQUIRE(firstParam != nullptr);
+    processor.midiCc.assignCc(firstParam->getParameterID(), 127);
     const auto lockedMenu = hatEditor->buildLockMenuForParam(firstParam->getParameterID());
-    CHECK(lockedMenu.getNumItems() == 2);
+    CHECK(lockedMenu.getNumItems() == 3);
     juce::PopupMenu::MenuItemIterator it(lockedMenu);
     REQUIRE(it.next());
     CHECK(it.getItem().text == "Unlock " + firstParam->getName(64));
+    REQUIRE(it.next());
+    CHECK(it.getItem().text == "MIDI CC");
+    REQUIRE(it.getItem().subMenu);
+    CHECK(it.getItem().subMenu->getNumItems() == 129);
+    juce::PopupMenu::MenuItemIterator cc(*it.getItem().subMenu);
+    bool highestChecked = false;
+    while (cc.next()) {
+        if (cc.getItem().text == "CC 127") highestChecked = cc.getItem().isTicked;
+    }
+    CHECK(highestChecked);
     REQUIRE(it.next());
     if (it.getItem().isSeparator)
         REQUIRE(it.next());
@@ -1914,4 +1925,126 @@ TEST_CASE("EQ bands snap to chromatic notes across two octaves", "[plugin][eq][n
     CHECK(noteMenu.getNumItems() == params::kEqLowMaxMidi - params::kEqLowMinMidi + 1);
     CHECK(suite::eq::midiFromNoteItem(8, 1, params::kEqLowMinMidi, params::kEqLowMaxMidi) == 28);
     CHECK_FALSE(suite::eq::midiFromNoteItem(0, 1, params::kEqLowMinMidi, params::kEqLowMaxMidi).has_value());
+}
+
+TEST_CASE("OpenHatter restores and renders MIDI CC output gain at the event sample", "[plugin][midi-cc]") {
+    juce::ScopedJuceInitialiser_GUI gui;
+    OpenHatterProcessor reference, mapped;
+    constexpr int blockSize = 4096;
+    constexpr int offset = 512;
+    for (auto* processor : { &reference, &mapped }) {
+        processor->setRateAndBufferSizeDetails(48000.0, blockSize);
+        processor->prepareToPlay(48000.0, blockSize);
+    }
+
+    juce::MemoryBlock state;
+    reference.getStateInformation(state);
+    const auto legacyState = state;
+    auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
+    REQUIRE(xml != nullptr);
+    auto* mappings = xml->createNewChildElement("MidiCcMappings");
+    auto* binding = mappings->createNewChildElement("Mapping");
+    binding->setAttribute("id", "output_gain");
+    binding->setAttribute("cc", 0);
+    juce::AudioProcessor::copyXmlToBinary(*xml, state);
+    mapped.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    const auto* hostGain = mapped.parameters.getRawParameterValue("output_gain");
+    REQUIRE(hostGain != nullptr);
+    const float hostValue = hostGain->load();
+
+    juce::AudioBuffer<float> expected(2, blockSize), actual(2, blockSize);
+    juce::MidiBuffer notes, controls;
+    notes.addEvent(juce::MidiMessage::noteOn(1, 69, 1.0f), 0);
+    controls = notes;
+    controls.addEvent(juce::MidiMessage::controllerEvent(9, 0, 0), offset);
+    reference.processBlock(expected, notes);
+    mapped.processBlock(actual, controls);
+    REQUIRE(expected.getMagnitude(0, offset) > 0.0f);
+    REQUIRE(expected.getMagnitude(offset, blockSize - offset) > 0.0f);
+    CHECK_THAT(actual.getMagnitude(0, offset), WithinAbs(expected.getMagnitude(0, offset), 1.0e-6f));
+    CHECK(actual.getMagnitude(offset, blockSize - offset) < expected.getMagnitude(offset, blockSize - offset) * 0.05f);
+    CHECK_THAT(hostGain->load(), WithinAbs(hostValue, 1.0e-6f));
+
+    mapped.getStateInformation(state);
+    xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
+    REQUIRE(xml != nullptr);
+    const auto* savedMappings = xml->getChildByName("MidiCcMappings");
+    REQUIRE(savedMappings != nullptr);
+    const auto* savedBinding = savedMappings->getChildByName("Mapping");
+    REQUIRE(savedBinding != nullptr);
+    CHECK(savedBinding->getStringAttribute("id") == "output_gain");
+    CHECK(savedBinding->getIntAttribute("cc", -1) == 0);
+
+    auto* gainParameter = mapped.parameters.getParameter("output_gain");
+    REQUIRE(gainParameter != nullptr);
+    gainParameter->setValueNotifyingHost(gainParameter->convertTo0to1(-6.0f));
+    CHECK_THAT(mapped.midiCc.valueFor("output_gain"), WithinAbs(-6.0f, 1.0e-6f));
+
+    juce::MidiBuffer fixedVolume;
+    fixedVolume.addEvent(juce::MidiMessage::controllerEvent(1, 7, 0), 0);
+    mapped.processBlock(actual, fixedVolume);
+    CHECK(actual.getMagnitude(0, blockSize) < 1.0e-6f);
+
+    mapped.setStateInformation(legacyState.getData(), static_cast<int>(legacyState.getSize()));
+    CHECK(mapped.midiCc.assignment("output_gain") == -1);
+
+    mapped.midiCc.assignCc("output_gain", 7);
+    fixedVolume.addEvent(juce::MidiMessage::noteOn(1, 69, 1.0f), 0);
+    mapped.processBlock(actual, fixedVolume);
+    CHECK(actual.getMagnitude(0, blockSize) > 1.0e-6f);
+}
+
+TEST_CASE("OpenHatter saves the MIDI Lock In assignment without the live capture", "[plugin][midi-cc]") {
+    juce::ScopedJuceInitialiser_GUI gui;
+    OpenHatterProcessor processor, restored;
+    const auto* lock = openhatter::params::kLockIn;
+    processor.midiCc.assignCc(lock, 20);
+    REQUIRE(processor.midiCc.applyCc(20, 127));
+    processor.serviceLockIn();
+    REQUIRE(processor.displayLockedIn.load());
+
+    juce::MemoryBlock state;
+    processor.getStateInformation(state);
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    CHECK(restored.midiCc.assignment(lock) == 20);
+    CHECK_FALSE(restored.displayLockedIn.load());
+}
+
+TEST_CASE("OpenHatter context click keeps the current MIDI value", "[plugin][midi-cc]") {
+    juce::ScopedJuceInitialiser_GUI gui;
+    OpenHatterProcessor processor;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    auto* slider = findOne(*editor, true, [](juce::Component& child) {
+        return child.getComponentID() == openhatter::params::kOutputGain
+            && dynamic_cast<juce::Slider*>(&child) != nullptr;
+    });
+    REQUIRE(slider != nullptr);
+    processor.midiCc.assignCc(openhatter::params::kOutputGain, 9);
+    REQUIRE(processor.midiCc.applyCc(9, 0));
+
+    const auto pos = slider->getLocalBounds().getCentre().toFloat();
+    const auto now = juce::Time::getCurrentTime();
+    const juce::MouseEvent rightClick(juce::Desktop::getInstance().getMainMouseSource(), pos,
+        juce::ModifierKeys::rightButtonModifier, 1, 0, 0, 0, 0, slider, slider, now, pos, now, 1, false);
+    slider->mouseDown(rightClick);
+    slider->mouseUp(rightClick);
+    CHECK_THAT(processor.midiCc.valueFor(openhatter::params::kOutputGain), WithinAbs(-36.0f, 1.0e-6f));
+
+    using openhatter::ui::DualEqKnob;
+    const char* frequency = openhatter::params::kEqLowFreq;
+    auto* eq = dynamic_cast<DualEqKnob*>(findOne(*editor, false, [frequency](juce::Component& child) {
+        auto* knob = dynamic_cast<DualEqKnob*>(&child);
+        return knob != nullptr && knob->freqId() == frequency;
+    }));
+    REQUIRE(eq != nullptr);
+    eq->setSize(200, 120);
+    auto* parameter = processor.parameters.getParameter(frequency);
+    REQUIRE(parameter != nullptr);
+    REQUIRE(parameter->getDefaultValue() > 0.0f);
+    parameter->setValueNotifyingHost(0.0f);
+    const juce::Point<float> ring(68.0f, 69.0f);
+    const juce::MouseEvent rightDoubleClick(juce::Desktop::getInstance().getMainMouseSource(), ring,
+        juce::ModifierKeys::rightButtonModifier, 1, 0, 0, 0, 0, eq, eq, now, ring, now, 2, false);
+    eq->mouseDoubleClick(rightDoubleClick);
+    CHECK_THAT(parameter->getValue(), WithinAbs(0.0f, 1.0e-6f));
 }

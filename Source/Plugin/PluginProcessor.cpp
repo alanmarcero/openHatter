@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "../suite/MidiCcSpans.h"
 #include "Parameters.h"
 #include "PluginEditor.h"
 #include "Presets.h"
@@ -44,13 +45,24 @@ OpenHatterProcessor::OpenHatterProcessor()
     });
     parameterUndo_->clearAll();
     ab_.prime(captureSlotState());
+    if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) startTimerHz(30);
 }
 
 OpenHatterProcessor::~OpenHatterProcessor() {
+    stopTimer();
     cancelPendingUpdate();
     std::ranges::for_each(getParameters(), [this](juce::AudioProcessorParameter* parameter) {
         parameters.removeParameterListener(dynamic_cast<juce::RangedAudioParameter*>(parameter)->getParameterID(), this);
     });
+}
+
+void OpenHatterProcessor::timerCallback() {
+    const auto preset = midiCc.overrideFor(openhatter::params::kPreset);
+    const int index = preset ? static_cast<int>(*preset) : -1;
+    if (index >= 0 && index != lastMidiPreset_ && index != getCurrentProgram())
+        setCurrentProgram(index);
+    lastMidiPreset_ = index;
+    serviceLockIn();
 }
 
 void OpenHatterProcessor::prepareToPlay(double sampleRate, int) {
@@ -85,8 +97,6 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         return;
     }
 
-    const auto settings = openhatter::params::readSettings(parameters);
-
     openhatter::core::Transport transport;
     if (auto* playHead = getPlayHead()) {
         if (auto posOpt = playHead->getPosition()) {
@@ -106,92 +116,105 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         }
     }
 
-    std::size_t triggerCount = 0;
-    std::size_t ccEventCount = 0;
-    const auto appendTrigger = [this, &triggerCount](const openhatter::core::MidiTrigger& trigger) noexcept {
-        if (triggerCount < midiTriggers_.size())
-            midiTriggers_[triggerCount++] = trigger;
-    };
-    const auto appendCcEvent = [this, &ccEventCount](const openhatter::core::MidiCcEvent& event) noexcept {
-        if (ccEventCount < midiCcEvents_.size())
-            midiCcEvents_[ccEventCount++] = event;
-    };
-    int auditionNote = displayMidiNoteNumber.load(std::memory_order_relaxed);
-
-    for (const auto meta : midi) {
-        const auto msg = meta.getMessage();
-        if (msg.isNoteOn()) {
-            const float vel = msg.getFloatVelocity();
-            auditionNote = msg.getNoteNumber();
-            displayMidiNoteNumber.store(auditionNote, std::memory_order_relaxed);
-            displayNoteCount.fetch_add(1);
-            displayMidiFrequency.store(openhatter::core::midiNoteToHz(auditionNote), std::memory_order_relaxed);
-            displayMidiNoteReceived.store(true, std::memory_order_relaxed);
-            displayVelocity.store(vel, std::memory_order_relaxed);
-            appendTrigger({
-                .sampleOffset = meta.samplePosition,
-                .noteNumber = msg.getNoteNumber(),
-                .velocity = vel,
-                .audition = false,
-                .midiChannel = msg.getChannel()
-            });
-        } else if (msg.isNoteOff()) {
-            appendTrigger({
-                .sampleOffset = meta.samplePosition,
-                .noteNumber = msg.getNoteNumber(),
-                .midiChannel = msg.getChannel(),
-                .noteOff = true
-            });
-        } else if (msg.isController()) {
-            appendCcEvent({
-                .sampleOffset = meta.samplePosition,
-                .controller = msg.getControllerNumber(),
-                .value = msg.getControllerValue()
-            });
-            // Hosts send CC 120 and up on stop, so Learn skips them.
-            if (msg.getControllerNumber() < 120) {
-                displayLastController.store(msg.getControllerNumber());
-                displayControllerCount.fetch_add(1);
-            }
-        }
-    }
-
-    if (auditionPending_.exchange(false)) {
-        appendTrigger({
-            .sampleOffset = 0,
-            .noteNumber = auditionNote,
-            .velocity = 1.0f,
-            .audition = true
-        });
-    }
-
-    float* channelPointers[2] = { mainOutput.getWritePointer(0), mainOutput.getWritePointer(1) };
-
     auto airOutput = getBusBuffer(buffer, false, 1);
     auto chickOutput = getBusBuffer(buffer, false, 2);
     auto reverbOutput = getBusBuffer(buffer, false, 3);
-    openhatter::core::LayerOutputBuffers layerOutputs;
-    if (airOutput.getNumChannels() >= 2) {
-        layerOutputs.airLeft = airOutput.getWritePointer(0);
-        layerOutputs.airRight = airOutput.getWritePointer(1);
-    }
-    if (chickOutput.getNumChannels() >= 2) {
-        layerOutputs.chickLeft = chickOutput.getWritePointer(0);
-        layerOutputs.chickRight = chickOutput.getWritePointer(1);
-    }
-    if (reverbOutput.getNumChannels() >= 2) {
-        layerOutputs.reverbLeft = reverbOutput.getWritePointer(0);
-        layerOutputs.reverbRight = reverbOutput.getWritePointer(1);
-    }
 
-    engine_.process(settings, transport,
-                    std::span<const openhatter::core::MidiTrigger>(midiTriggers_.data(), triggerCount),
-                    channelPointers, 2, numSamples,
-                    std::span<const openhatter::core::MidiCcEvent>(midiCcEvents_.data(), ccEventCount),
-                    &layerOutputs);
+    const double beatsPerSample = (std::isfinite(transport.bpm) && transport.bpm > 0.0 ? transport.bpm : 138.0) / (60.0 * sampleRate_);
+    auto nextMidi = midi.cbegin();
+    bool audition = auditionPending_.exchange(false);
+    float blockPeak = 0.0f;
+    renderMidiCcSpans(midi, numSamples, midiCc, [&](int start, int length) {
+        auto position = transport;
+        if (start != 0 && position.ppqPosition) *position.ppqPosition += start * beatsPerSample;
+        std::size_t triggerCount = 0;
+        std::size_t ccEventCount = 0;
+        const auto appendTrigger = [this, &triggerCount](const openhatter::core::MidiTrigger& trigger) noexcept {
+            if (triggerCount < midiTriggers_.size())
+                midiTriggers_[triggerCount++] = trigger;
+        };
+        const auto appendCcEvent = [this, &ccEventCount](const openhatter::core::MidiCcEvent& event) noexcept {
+            if (ccEventCount < midiCcEvents_.size())
+                midiCcEvents_[ccEventCount++] = event;
+        };
+        int auditionNote = displayMidiNoteNumber.load(std::memory_order_relaxed);
+
+        for (; nextMidi != midi.cend(); ++nextMidi) {
+            const auto meta = *nextMidi;
+            if (meta.samplePosition >= start + length) break;
+            if (meta.numBytes > 3) continue;
+            const int offset = std::max(0, meta.samplePosition - start);
+            const auto msg = meta.getMessage();
+            if (msg.isNoteOn()) {
+                const float vel = msg.getFloatVelocity();
+                auditionNote = msg.getNoteNumber();
+                displayMidiNoteNumber.store(auditionNote, std::memory_order_relaxed);
+                displayNoteCount.fetch_add(1);
+                displayMidiFrequency.store(openhatter::core::midiNoteToHz(auditionNote), std::memory_order_relaxed);
+                displayMidiNoteReceived.store(true, std::memory_order_relaxed);
+                displayVelocity.store(vel, std::memory_order_relaxed);
+                appendTrigger({
+                    .sampleOffset = offset,
+                    .noteNumber = msg.getNoteNumber(),
+                    .velocity = vel,
+                    .audition = false,
+                    .midiChannel = msg.getChannel()
+                });
+            } else if (msg.isNoteOff()) {
+                appendTrigger({
+                    .sampleOffset = offset,
+                    .noteNumber = msg.getNoteNumber(),
+                    .midiChannel = msg.getChannel(),
+                    .noteOff = true
+                });
+            } else if (msg.isController()) {
+                appendCcEvent({
+                    .sampleOffset = offset,
+                    .controller = msg.getControllerNumber(),
+                    .value = msg.getControllerValue()
+                });
+                // Hosts send CC 120 and up on stop, so Learn skips them.
+                if (msg.getControllerNumber() < 120) {
+                    displayLastController.store(msg.getControllerNumber());
+                    displayControllerCount.fetch_add(1);
+                }
+            }
+        }
+
+        if (audition) {
+            audition = false;
+            appendTrigger({
+                .sampleOffset = 0,
+                .noteNumber = auditionNote,
+                .velocity = 1.0f,
+                .audition = true
+            });
+        }
+
+        openhatter::core::LayerOutputBuffers layerOutputs;
+        if (airOutput.getNumChannels() >= 2) {
+            layerOutputs.airLeft = airOutput.getWritePointer(0, start);
+            layerOutputs.airRight = airOutput.getWritePointer(1, start);
+        }
+        if (chickOutput.getNumChannels() >= 2) {
+            layerOutputs.chickLeft = chickOutput.getWritePointer(0, start);
+            layerOutputs.chickRight = chickOutput.getWritePointer(1, start);
+        }
+        if (reverbOutput.getNumChannels() >= 2) {
+            layerOutputs.reverbLeft = reverbOutput.getWritePointer(0, start);
+            layerOutputs.reverbRight = reverbOutput.getWritePointer(1, start);
+        }
+        float* channelPointers[2] = { mainOutput.getWritePointer(0, start), mainOutput.getWritePointer(1, start) };
+        const auto settings = openhatter::params::readSettings(parameters, &midiCc);
+        engine_.process(settings, position,
+                        std::span<const openhatter::core::MidiTrigger>(midiTriggers_.data(), triggerCount),
+                        channelPointers, 2, length,
+                        std::span<const openhatter::core::MidiCcEvent>(midiCcEvents_.data(), ccEventCount),
+                        &layerOutputs);
+        blockPeak = std::max(blockPeak, engine_.currentPeak());
+    });
 
     // The meter reads with exchange, so keep the loudest block since its last read.
-    const float blockPeak = engine_.currentPeak();
     float shownPeak = displayPeak.load();
     while (blockPeak > shownPeak && !displayPeak.compare_exchange_weak(shownPeak, blockPeak)) {}
     displayBeatPhase.store(engine_.currentBeatPhase());
@@ -200,7 +223,7 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
 }
 
 double OpenHatterProcessor::getTailLengthSeconds() const {
-    const auto settings = openhatter::params::readSettings(parameters);
+    const auto settings = openhatter::params::readSettings(parameters, &midiCc);
     const float scale = std::clamp(settings.synth.decayScale, 0.25f, 2.0f);
     const float airMs = settings.synth.noiseAttackMs + settings.synth.noiseHoldMs
         + settings.synth.noiseDecayMs * scale;
@@ -270,7 +293,7 @@ void OpenHatterProcessor::getStateInformation(juce::MemoryBlock& destData) {
     });
     state.setProperty("locked_params", encodeLockedParams(), nullptr);
     state.setProperty("locked_params", encodeLockedParams(), nullptr);
-    const auto wav = copyLockedWav();
+    const auto wav = copyHostLockedWav();
     if (!wav.empty())
         state.setProperty("locked_wav", juce::MemoryBlock(wav.data(), wav.size()).toBase64Encoding(), nullptr);
     state.setProperty("editor_width", editorWidth_, nullptr);
@@ -278,6 +301,7 @@ void OpenHatterProcessor::getStateInformation(juce::MemoryBlock& destData) {
     state.setProperty("ab_active", ab_.active(), nullptr);
     state.setProperty("ab_a", ab_.slot(0).toBase64Encoding(), nullptr);
     state.setProperty("ab_b", ab_.slot(1).toBase64Encoding(), nullptr);
+    midiCc.writeState(state);
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
 }
@@ -428,11 +452,14 @@ juce::File OpenHatterProcessor::createHatWavFile() {
 }
 
 void OpenHatterProcessor::serviceLockIn() {
-    if (parameters.getRawParameterValue(openhatter::params::kLockIn)->load() <= 0.5f) {
+    const bool want = midiCc.valueFor(openhatter::params::kLockIn) > 0.5f;
+    const bool was = lockWasOn_.exchange(want);
+    if (!want) {
         lockRenderPending_.store(false);
+        if (was) clearLockedWav();
         return;
     }
-    if (!lockRenderPending_.exchange(false))
+    if (!lockRenderPending_.exchange(false) && was)
         return;
     storeLockedWav(renderOfflineWav());
 }
@@ -527,6 +554,8 @@ void OpenHatterProcessor::applyBinaryState(const void* data, int sizeInBytes, bo
         && wavBlock.fromBase64Encoding(state.getProperty("locked_wav").toString());
     stripSlotExtras(state);
     state.removeProperty("locked_wav", nullptr);
+    if (loadSessionExtras) midiCc.restoreState(state);
+    state.removeChild(state.getChildWithName("MidiCcMappings"), nullptr);
 
     restoring_ = true;
     parameters.replaceState(state);
@@ -594,7 +623,7 @@ juce::MemoryBlock OpenHatterProcessor::captureSlotState() {
     });
     state.setProperty("locked_params", encodeLockedParams(), nullptr);
     state.setProperty("locked_params", encodeLockedParams(), nullptr);
-    const auto wav = copyLockedWav();
+    const auto wav = copyHostLockedWav();
     if (!wav.empty())
         state.setProperty("locked_wav", juce::MemoryBlock(wav.data(), wav.size()).toBase64Encoding(), nullptr);
     else
@@ -622,7 +651,7 @@ void OpenHatterProcessor::restoreSlotState(const juce::MemoryBlock& block) {
 std::vector<uint8_t> OpenHatterProcessor::renderOfflineWav() const {
     openhatter::core::HatEngine offline;
     offline.prepare(sampleRate_ > 0.0 ? sampleRate_ : 48000.0);
-    offline.lockCurrentHat(openhatter::params::readSettings(parameters));
+    offline.lockCurrentHat(openhatter::params::readSettings(parameters, &midiCc));
     return offline.wavCache().toWavBytes();
 }
 
@@ -646,6 +675,12 @@ void OpenHatterProcessor::clearLockedWav() {
 std::vector<uint8_t> OpenHatterProcessor::copyLockedWav() const {
     std::lock_guard<std::mutex> guard(wavMutex_);
     return lockedWav_;
+}
+
+std::vector<uint8_t> OpenHatterProcessor::copyHostLockedWav() const {
+    if (parameters.getRawParameterValue(openhatter::params::kLockIn)->load() > 0.5f)
+        return copyLockedWav();
+    return {};
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {

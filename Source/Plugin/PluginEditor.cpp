@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "../suite/MidiCcControls.h"
 #include "Parameters.h"
 #include "Presets.h"
 #include "SuiteStyle.h"
@@ -67,6 +68,19 @@ struct LockMenuSpec {
         spec.menu.addItem(static_cast<int>(spec.itemParams.size()),
                           (locked ? "Unlock " : "Lock ") + param->getName(64));
     }
+    juce::PopupMenu midiCc;
+    for (size_t index = 0; index < spec.itemParams.size(); ++index) {
+        const auto& id = spec.itemParams[index];
+        const int firstId = 10000 + static_cast<int>(index) * 129;
+        if (spec.itemParams.size() == 1) {
+            processor.midiCc.addMenuItems(midiCc, id, firstId);
+        } else {
+            juce::PopupMenu assignments;
+            processor.midiCc.addMenuItems(assignments, id, firstId);
+            midiCc.addSubMenu(processor.parameters.getParameter(id)->getName(64), assignments);
+        }
+    }
+    if (!spec.itemParams.empty()) spec.menu.addSubMenu("MIDI CC", midiCc);
     if (!spec.itemParams.empty() && processor.hasAnyLock()) {
         spec.unlockAllId = static_cast<int>(spec.itemParams.size()) + 1;
         spec.menu.addSeparator();
@@ -219,9 +233,13 @@ void OpenHatterEditor::LockMouseListener::mouseDown(const juce::MouseEvent& even
         return;
 
     spec.menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(event.eventComponent),
-                            [this, itemParams = spec.itemParams, unlockAllId = spec.unlockAllId](int result) {
-        if (result <= 0)
+                            [this, safe = juce::Component::SafePointer<juce::Component>(&root_),
+                             itemParams = spec.itemParams, unlockAllId = spec.unlockAllId](int result) {
+        if (safe == nullptr || result <= 0)
             return;
+        for (size_t index = 0; index < itemParams.size(); ++index)
+            if (processor_.midiCc.applyMenuItem(itemParams[index], result, 10000 + static_cast<int>(index) * 129))
+                return;
         if (result == unlockAllId)
             processor_.unlockAllLocks();
         else if (static_cast<size_t>(result) <= itemParams.size()) {
@@ -335,7 +353,8 @@ OpenHatterEditor::OpenHatterEditor(OpenHatterProcessor& processorToEdit)
         performancePanel_.setAdvancedMode(advanced);
         setPage(page_);
     };
-    for (auto* button : { &hatTab_, &layersTab_, &patternTab_, &effectsTab_, &detailBtn_, &lockBtn_ }) {
+    for (auto* button : std::initializer_list<juce::TextButton*>{
+             &hatTab_, &layersTab_, &patternTab_, &effectsTab_, &detailBtn_, &lockBtn_ }) {
         button->setToggleable(true);
         button->setColour(juce::TextButton::buttonOnColourId, theme::kAccentAqua);
     }
@@ -348,6 +367,16 @@ OpenHatterEditor::OpenHatterEditor(OpenHatterProcessor& processorToEdit)
     content_.addChildComponent(presetBrowser_);
     content_.addAndMakeVisible(lockOverlay_);
     content_.addMouseListener(&lockMouseListener_, true);
+    const auto bindEdits = [&](auto&& self, juce::Component& parent) -> void {
+        for (auto* child : parent.getChildren()) {
+            const auto id = child->getComponentID();
+            if (id.isNotEmpty() && processor_.parameters.getParameter(id) != nullptr)
+                midiCcControls_.bind(*child, id, false);
+            self(self, *child);
+        }
+    };
+    bindEdits(bindEdits, content_);
+    midiCcControls_.bind(lockBtn_, openhatter::params::kLockIn, false);
     const auto restoredSize = processor_.editorSize();
     setPage(Page::hat);
     syncPresetBox();
@@ -456,10 +485,25 @@ void OpenHatterEditor::refreshHistoryButtons() {
 }
 
 void OpenHatterEditor::timerCallback() {
+    const auto refreshMidi = [&](auto&& self, juce::Component& parent) -> void {
+        for (auto* child : parent.getChildren()) {
+            if (!child->isVisible()) continue;
+            if (auto* eq = dynamic_cast<openhatter::ui::DualEqKnob*>(child)) {
+                eq->refreshMidiCc(processor_.midiCc);
+                continue;
+            }
+            const auto id = child->getComponentID();
+            if (id.isNotEmpty()) refreshMidiCcControl(*child, id, processor_.parameters, processor_.midiCc);
+            self(self, *child);
+        }
+    };
+    refreshMidi(refreshMidi, content_);
+    refreshMidiCcControl(lockBtn_, openhatter::params::kLockIn, processor_.parameters, processor_.midiCc);
+    envelopePanel_.refreshMidiCc();
     syncPresetBox();
     processor_.serviceLockIn();
     refreshHistoryButtons();
-    const bool locked = processor_.parameters.getRawParameterValue(openhatter::params::kLockIn)->load() > 0.5f;
+    const bool locked = processor_.midiCc.valueFor(openhatter::params::kLockIn) > 0.5f;
     const auto lockText = locked ? juce::String("Locked") : juce::String("Lock in");
     if (lockBtn_.getButtonText() != lockText)
         lockBtn_.setButtonText(lockText);

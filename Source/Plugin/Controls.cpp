@@ -1,5 +1,6 @@
 #include "Controls.h"
 #include "Parameters.h"
+#include "PluginProcessor.h"
 #include "Theme.h"
 
 #include <algorithm>
@@ -149,6 +150,7 @@ DualEqKnob::DualEqKnob(Apvts& state, const juce::String& freqId, const juce::Str
         if (freqParam == nullptr || freqAttachment_ == nullptr) return;
         const float value = freqParam->convertFrom0to1(freqParam->getValueForText(freqEditor_.getText()));
         freqHz_ = value;
+        static_cast<OpenHatterProcessor&>(state_.processor).midiCc.clearOverrideFor(freqId_);
         freqAttachment_->setValueAsCompleteGesture(value);
         repaint();
     };
@@ -286,6 +288,21 @@ void DualEqKnob::mouseExit(const juce::MouseEvent&) {
     repaint();
 }
 
+void DualEqKnob::refreshMidiCc(const MidiCcMapping& mapping) {
+    if (!dbReadout_.isBeingEdited()) {
+        const double gain = dbSlider_.getValue();
+        refreshMidiCcControl(dbSlider_, dbId_, state_, mapping);
+        if (!juce::approximatelyEqual(dbSlider_.getValue(), gain)) updateDbReadout();
+    }
+    if (draggingFreq_ || freqEditor_.isBeingEdited()) return;
+    refreshMidiCcControl(freqSlider_, freqId_, state_, mapping);
+    const float hz = mapping.valueFor(freqId_);
+    if (!juce::approximatelyEqual(hz, freqHz_)) {
+        freqHz_ = hz;
+        repaint();
+    }
+}
+
 void DualEqKnob::mouseDown(const juce::MouseEvent& event) {
     if (event.mods.isPopupMenu()) {
         if (!freqPillBounds().toFloat().contains(event.position) || freqAttachment_ == nullptr) return;
@@ -294,14 +311,20 @@ void DualEqKnob::mouseDown(const juce::MouseEvent& event) {
         const auto [minMidi, maxMidi] = openhatter::params::eqBandMidiLimits(freqId_);
         const int current = suite::eq::nearestMidi(freqHz_, minMidi, maxMidi);
         auto menu = suite::eq::noteMenu(minMidi, maxMidi, current, 1);
+        juce::PopupMenu midiCc;
+        static_cast<OpenHatterProcessor&>(state_.processor).midiCc.addMenuItems(midiCc, freqId_);
+        menu.addSubMenu("MIDI CC", midiCc);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
-            [this, minMidi, maxMidi](int itemId) {
+            [safe = juce::Component::SafePointer<DualEqKnob>(this), minMidi, maxMidi](int itemId) {
+                if (safe == nullptr) return;
+                if (static_cast<OpenHatterProcessor&>(safe->state_.processor).midiCc.applyMenuItem(safe->freqId_, itemId)) return;
                 const auto midi = suite::eq::midiFromNoteItem(itemId, 1, minMidi, maxMidi);
-                if (!midi || freqAttachment_ == nullptr) return;
+                if (!midi || safe->freqAttachment_ == nullptr) return;
                 const float hz = suite::eq::noteToHz(*midi);
-                freqHz_ = hz;
-                freqAttachment_->setValueAsCompleteGesture(hz);
-                repaint();
+                safe->freqHz_ = hz;
+                static_cast<OpenHatterProcessor&>(safe->state_.processor).midiCc.clearOverrideFor(safe->freqId_);
+                safe->freqAttachment_->setValueAsCompleteGesture(hz);
+                safe->repaint();
             });
         return;
     }
@@ -335,6 +358,7 @@ void DualEqKnob::mouseUp(const juce::MouseEvent&) {
 }
 
 void DualEqKnob::mouseDoubleClick(const juce::MouseEvent& event) {
+    if (event.mods.isPopupMenu()) return;
     if (freqPillBounds().toFloat().contains(event.position)) {
         if (auto* param = state_.getParameter(freqId_)) {
             const float norm = param->convertTo0to1(freqHz_);
@@ -350,6 +374,7 @@ void DualEqKnob::mouseDoubleClick(const juce::MouseEvent& event) {
     if (param == nullptr) return;
     const float defaultHz = param->convertFrom0to1(param->getDefaultValue());
     freqHz_ = defaultHz;
+    static_cast<OpenHatterProcessor&>(state_.processor).midiCc.clearOverrideFor(freqId_);
     freqAttachment_->setValueAsCompleteGesture(defaultHz);
     repaint();
 }
@@ -364,6 +389,7 @@ void DualEqKnob::mouseWheelMove(const juce::MouseEvent& event, const juce::Mouse
     const float nextNorm = std::clamp(param->convertTo0to1(freqHz_) + direction * semitoneStep, 0.0f, 1.0f);
     const float nextHz = param->convertFrom0to1(nextNorm);
     freqHz_ = nextHz;
+    static_cast<OpenHatterProcessor&>(state_.processor).midiCc.clearOverrideFor(freqId_);
     freqAttachment_->setValueAsCompleteGesture(nextHz);
     repaint();
 }

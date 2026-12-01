@@ -80,6 +80,7 @@ class EnvelopePanel : public juce::Component {
 public:
     explicit EnvelopePanel(OpenHatterProcessor& processor);
     void paint(juce::Graphics& g) override;
+    void refreshMidiCc();
     void resized() override;
     void mouseMove(const juce::MouseEvent& event) override;
     void mouseExit(const juce::MouseEvent& event) override;
@@ -103,7 +104,7 @@ private:
     void setHandleGesture(DragHandle handle, bool begin);
 
     OpenHatterProcessor& processor_;
-    juce::TextButton oneShot_{ "One-shot" }, holdNotes_{ "Hold notes" };
+    MidiCcPopupGuard<juce::TextButton> oneShot_{ "One-shot" }, holdNotes_{ "Hold notes" };
     Knob attack_, decay_, sustain_, release_;
     SectionLockButton envelopeLock_;
     juce::ParameterAttachment gateAttachment_;

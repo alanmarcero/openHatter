@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../suite/MidiCcMapping.h"
+
 #include "AbCompare.h"
 #include "HatEngine.h"
 #include "ParameterUndo.h"
@@ -13,7 +15,8 @@
 
 class OpenHatterProcessor : public juce::AudioProcessor,
                             private juce::AudioProcessorValueTreeState::Listener,
-                            private juce::AsyncUpdater {
+                            private juce::AsyncUpdater,
+                            private juce::Timer {
 public:
     enum class PresetSection : size_t { articulation, envelope, air, exciter, dynamics, spaceAndOutput, output, performance, count };
 
@@ -92,6 +95,7 @@ public:
     [[nodiscard]] juce::String presetDisplayName();
 
     juce::AudioProcessorValueTreeState parameters;
+    MidiCcMapping midiCc{parameters};
 
     std::atomic<float> displayPeak{ 0.0f };
     std::atomic<float> displayBeatPhase{ -1.0f };
@@ -110,6 +114,8 @@ public:
     std::atomic<uint32_t> displayControllerCount{ 0 };
 
 private:
+    void timerCallback() override;
+    int lastMidiPreset_ = -1;
     void parameterChanged(const juce::String& parameterID, float newValue) override;
     void handleAsyncUpdate() override;
     void applyBinaryState(const void* data, int sizeInBytes, bool loadSessionExtras);
@@ -119,6 +125,7 @@ private:
     void storeLockedWav(std::vector<uint8_t> wav);
     void clearLockedWav();
     [[nodiscard]] std::vector<uint8_t> copyLockedWav() const;
+    [[nodiscard]] std::vector<uint8_t> copyHostLockedWav() const;
     [[nodiscard]] std::array<bool, static_cast<size_t>(PresetSection::count)> sectionLockSnapshot() const;
     [[nodiscard]] std::set<juce::String> paramLockSnapshot() const;
     [[nodiscard]] juce::String encodeLockedParams() const;

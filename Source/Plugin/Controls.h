@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../suite/MidiCcControls.h"
+
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
@@ -44,7 +46,7 @@ public:
 private:
     void showTooltip(const juce::String& text) override;
 
-    juce::Slider slider_;
+    MidiCcPopupGuard<juce::Slider> slider_;
     juce::Label title_;
     std::unique_ptr<Apvts::SliderAttachment> attachment_;
 };
@@ -55,6 +57,7 @@ public:
     DualEqKnob(Apvts& state, const juce::String& freqId, const juce::String& dbId,
                const juce::String& title, juce::Colour dbAccent, juce::Colour freqAccent);
     void paint(juce::Graphics& g) override;
+    void refreshMidiCc(const MidiCcMapping&);
     void resized() override;
     void mouseDown(const juce::MouseEvent& event) override;
     void mouseDrag(const juce::MouseEvent& event) override;
@@ -71,9 +74,9 @@ public:
     [[nodiscard]] juce::Rectangle<int> freqPillBounds() const;
 
 private:
-    class GainSlider final : public juce::Slider {
+    class GainSlider final : public MidiCcPopupGuard<juce::Slider> {
     public:
-        using juce::Slider::Slider;
+        using MidiCcPopupGuard<juce::Slider>::MidiCcPopupGuard;
         bool hitTest(int x, int y) override;
     };
 
@@ -133,7 +136,7 @@ public:
     [[nodiscard]] juce::TextButton& button() noexcept { return button_; }
 
 private:
-    juce::TextButton button_;
+    MidiCcPopupGuard<juce::TextButton> button_;
     Apvts::ButtonAttachment attachment_;
 };
 
