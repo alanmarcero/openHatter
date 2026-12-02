@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v4.9.0
+
+- **Host-Grid Roll Sync:** Aligns active rolls to the host grid after seeks.
 
 - **Expanded Air Models & Preset Bank:** Added `Pulse Stack` (asymmetric six-pulse bank with resonant bandpass + highpass shaping) and `Digital Metal` (6-bit quantized metal + noise blend) under `More Air Models` (`extra_air_type`), and expanded the factory bank from 56 to 112 presets across 13 styles via `Preset Bank` (`preset_bank`) while preserving original slot ranges and older session recall.
 - **MIDI CC Parameter & Button Routing:** Added right-click MIDI CC mapping for parameters and editor action buttons (preview, preset navigation, undo/redo, A/B, preset browser controls, WAV export, page tabs, advanced view, and section locks), including sample-accurate preview triggering and headless action dispatch.
