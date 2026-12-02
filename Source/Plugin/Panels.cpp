@@ -689,7 +689,14 @@ void EffectsPanel::resized() {
         { &reverbGate_, &reverbMix_, &echoMix_ },
         { &reverseMode_, &reverseMix_ }
     });
-    reverseMode_.setBounds(reverseMode_.getX(), reverseMix_.getBottom() - 61, reverseMode_.getWidth(), 64);
+    const int row3Left = reverseMode_.getX();
+    const int row3Right = reverseMix_.getRight();
+    const int row3Gap = std::max(0, reverseMix_.getX() - reverseMode_.getRight());
+    const int row3Avail = std::max(0, row3Right - row3Left - row3Gap);
+    const int modeWidth = juce::roundToInt(static_cast<float>(row3Avail) * 0.62f);
+    reverseMode_.setBounds(row3Left, reverseMix_.getBottom() - 61, modeWidth, 64);
+    reverseMix_.setBounds(row3Left + modeWidth + row3Gap, reverseMix_.getY(),
+                          row3Avail - modeWidth, reverseMix_.getHeight());
 }
 
 PeakMeter::PeakMeter(std::atomic<float>& peak) : peak_(peak) {
@@ -819,8 +826,8 @@ void OutputPanel::resized() {
     auto row = getLocalBounds().reduced(10, 6).withTrimmedTop(46);
     // The row follows the signal order.
     const std::array<std::pair<juce::Component*, float>, 9> items{{
-        { &masterWidth_, 8.4f }, { &eqLow_, 18.4f }, { &eqMid_, 18.4f }, { &eqHigh_, 18.4f },
-        { &limiterEnabled_, 11.0f }, { &limiterCeiling_, 10.2f }, { &limiterRelease_, 10.2f },
+        { &masterWidth_, 8.2f }, { &eqLow_, 18.0f }, { &eqMid_, 18.0f }, { &eqHigh_, 18.0f },
+        { &limiterEnabled_, 12.6f }, { &limiterCeiling_, 10.0f }, { &limiterRelease_, 10.0f },
         { &outputGain_, 9.0f }, { &peakMeter_, 9.0f }
     }};
     const float total = std::accumulate(items.begin(), items.end(), 0.0f,

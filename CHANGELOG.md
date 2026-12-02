@@ -1,5 +1,9 @@
 # Changelog
 
+## v4.9.1
+
+- Widen the **Limiter on** button and **Reverse sync** selector at minimum window width so Windows DirectWrite text metrics never clip.
+
 ## v4.9.0
 
 - **Host-Grid Roll Sync:** Aligns active rolls to the host grid after seeks.
