@@ -5,6 +5,7 @@
 #include "SuiteStyle.h"
 #include "Theme.h"
 #include <algorithm>
+#include <ranges>
 #include <vector>
 
 namespace theme = openhatter::theme;
@@ -55,34 +56,48 @@ suite::Style editorStyle() {
 struct LockMenuSpec {
     juce::PopupMenu menu;
     std::vector<juce::String> itemParams;
+    std::vector<std::vector<float>> valueItems;
     int unlockAllId = 0;
 };
 
 [[nodiscard]] LockMenuSpec buildLockMenuSpec(const std::vector<juce::String>& targets,
                                              OpenHatterProcessor& processor) {
     LockMenuSpec spec;
-    for (const auto& paramId : targets) {
+    std::ranges::for_each(targets, [&](const auto& paramId) {
         auto* param = processor.parameters.getParameter(paramId);
         if (param == nullptr)
-            continue;
+            return;
         const bool locked = processor.isParamLocked(paramId);
         spec.itemParams.push_back(paramId);
         spec.menu.addItem(static_cast<int>(spec.itemParams.size()),
                           (locked ? "Unlock " : "Lock ") + param->getName(64));
-    }
+    });
+    constexpr int valFirstId = 20000;
+    constexpr int valItemCount = 100;
     juce::PopupMenu midiCc;
-    for (size_t index = 0; index < spec.itemParams.size(); ++index) {
+    juce::PopupMenu valueMenu;
+    spec.valueItems.resize(spec.itemParams.size());
+    std::ranges::for_each(std::views::iota(size_t{ 0 }, spec.itemParams.size()), [&](size_t index) {
         const auto& id = spec.itemParams[index];
         const int firstId = 10000 + static_cast<int>(index) * 129;
+        const int firstValId = valFirstId + static_cast<int>(index) * valItemCount;
         if (spec.itemParams.size() == 1) {
             processor.midiCc.addMenuItems(midiCc, id, firstId);
-        } else {
-            juce::PopupMenu assignments;
-            processor.midiCc.addMenuItems(assignments, id, firstId);
-            midiCc.addSubMenu(processor.parameters.getParameter(id)->getName(64), assignments);
+            processor.midiCc.addValueMenuItems(valueMenu, id, spec.valueItems[index], firstValId);
+            return;
         }
+        const auto name = processor.parameters.getParameter(id)->getName(64);
+        juce::PopupMenu assignments;
+        processor.midiCc.addMenuItems(assignments, id, firstId);
+        midiCc.addSubMenu(name, assignments);
+        juce::PopupMenu values;
+        processor.midiCc.addValueMenuItems(values, id, spec.valueItems[index], firstValId);
+        valueMenu.addSubMenu(name, values);
+    });
+    if (!spec.itemParams.empty()) {
+        spec.menu.addSubMenu("MIDI CC", midiCc);
+        spec.menu.addSubMenu("Value", valueMenu);
     }
-    if (!spec.itemParams.empty()) spec.menu.addSubMenu("MIDI CC", midiCc);
     if (!spec.itemParams.empty() && processor.hasAnyLock()) {
         spec.unlockAllId = static_cast<int>(spec.itemParams.size()) + 1;
         spec.menu.addSeparator();
@@ -250,15 +265,30 @@ void OpenHatterEditor::LockMouseListener::mouseDown(const juce::MouseEvent& even
 
     spec.menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(event.eventComponent),
                             [this, safe = juce::Component::SafePointer<juce::Component>(&root_),
-                             itemParams = spec.itemParams, unlockAllId = spec.unlockAllId](int result) {
+                             itemParams = std::move(spec.itemParams),
+                             valueItems = std::move(spec.valueItems),
+                             unlockAllId = spec.unlockAllId](int result) {
         if (safe == nullptr || result <= 0)
             return;
-        for (size_t index = 0; index < itemParams.size(); ++index)
-            if (processor_.midiCc.applyMenuItem(itemParams[index], result, 10000 + static_cast<int>(index) * 129))
-                return;
-        if (result == unlockAllId)
+        if (result >= 20000) {
+            const auto index = static_cast<size_t>((result - 20000) / 100);
+            if (index < itemParams.size())
+                processor_.midiCc.applyValueMenuItem(itemParams[index], result, valueItems[index],
+                                                     20000 + static_cast<int>(index) * 100);
+            return;
+        }
+        if (result >= 10000) {
+            const auto index = static_cast<size_t>((result - 10000) / 129);
+            if (index < itemParams.size())
+                processor_.midiCc.applyMenuItem(itemParams[index], result, 10000 + static_cast<int>(index) * 129);
+            return;
+        }
+        if (result == unlockAllId) {
             processor_.unlockAllLocks();
-        else if (static_cast<size_t>(result) <= itemParams.size()) {
+            overlay_.repaint();
+            return;
+        }
+        if (static_cast<size_t>(result) <= itemParams.size()) {
             const auto& id = itemParams[static_cast<size_t>(result - 1)];
             processor_.setParamLocked(id, !processor_.isParamLocked(id));
         }

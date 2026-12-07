@@ -1842,7 +1842,7 @@ TEST_CASE("Every RangedAudioParameter can be locked, persists across state resto
     REQUIRE(firstParam != nullptr);
     processor.midiCc.assignCc(firstParam->getParameterID(), 127);
     const auto lockedMenu = hatEditor->buildLockMenuForParam(firstParam->getParameterID());
-    CHECK(lockedMenu.getNumItems() == 3);
+    CHECK(lockedMenu.getNumItems() == 4);
     juce::PopupMenu::MenuItemIterator it(lockedMenu);
     REQUIRE(it.next());
     CHECK(it.getItem().text == "Unlock " + firstParam->getName(64));
@@ -1856,6 +1856,10 @@ TEST_CASE("Every RangedAudioParameter can be locked, persists across state resto
         if (cc.getItem().text == "CC 127") highestChecked = cc.getItem().isTicked;
     }
     CHECK(highestChecked);
+    REQUIRE(it.next());
+    CHECK(it.getItem().text == "Value");
+    REQUIRE(it.getItem().subMenu);
+    CHECK(it.getItem().subMenu->getNumItems() > 0);
     REQUIRE(it.next());
     if (it.getItem().isSeparator)
         REQUIRE(it.next());
