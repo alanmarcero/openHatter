@@ -169,12 +169,6 @@ HatSynthPanel::HatSynthPanel(OpenHatterProcessor& processor)
       clickType_(processor.parameters, params::kClickType, "Contact", theme::kAccentCoral),
       clickLevel_(processor.parameters, params::kClickLevel, "Stick level", theme::kAccentCoral),
       clickFreq_(processor.parameters, params::kClickFreq, "Stick tone", theme::kAccentCoral),
-      articulationLock_("Articulation", theme::kAccentCoral,
-          [&processor] { return processor.isSectionLocked(OpenHatterProcessor::PresetSection::articulation); },
-          [&processor](bool on) { processor.setSectionLocked(OpenHatterProcessor::PresetSection::articulation, on); }),
-      airLock_("Air", theme::kAccentAqua,
-          [&processor] { return processor.isSectionLocked(OpenHatterProcessor::PresetSection::air); },
-          [&processor](bool on) { processor.setSectionLocked(OpenHatterProcessor::PresetSection::air, on); }),
       holdAttachment_(*processor.parameters.getParameter(params::kAmpEnabled), [this](float value) {
           const bool held = value > .5f;
           const auto accent = held ? theme::kAccentBrass : theme::kAccentAqua;
@@ -221,12 +215,12 @@ HatSynthPanel::HatSynthPanel(OpenHatterProcessor& processor)
     playModeBadge_.setFont(juce::FontOptions(14.5f, juce::Font::bold));
     playModeBadge_.setJustificationType(juce::Justification::centred);
     playModeBadge_.setColour(juce::Label::backgroundColourId, theme::kBackground);
-    std::ranges::for_each(std::array<juce::Component*, 26>{
+    std::ranges::for_each(std::array<juce::Component*, 24>{
              &noiseType_, &extraAirType_, &noiseAttack_, &noiseHold_, &noiseDecay_, &noiseCurve_, &noiseHPF_, &noiseLPF_,
              &noiseWidth_, &noiseLevel_,
              &bodyLevel_, &bodyTone_, &bodyDecay_, &preBursts_, &preSpread_, &preDecay_, &preJitter_,
              &flamSpread_, &keyTracking_, &preLevel_, &clickType_, &clickLevel_, &clickFreq_,
-             &articulationLock_, &airLock_, &playModeBadge_ },
+             &playModeBadge_ },
         [this](juce::Component* child) { addAndMakeVisible(child); });
     holdAttachment_.sendInitialUpdate();
     extraAirAttachment_.sendInitialUpdate();
@@ -254,12 +248,9 @@ void HatSynthPanel::resized() {
     });
     auto air = sectionBounds_[0].reduced(11, 9);
     auto stick = sectionBounds_[1].reduced(11, 9);
-    std::ranges::for_each(std::array{ std::pair{ &air, &airLock_ }, std::pair{ &stick, &articulationLock_ } },
-        [](const auto& pair) {
-            pair.second->setBounds(pair.first->removeFromTop(36).removeFromRight(56));
-        });
-    const auto airLockBounds = airLock_.getBounds();
-    playModeBadge_.setBounds(airLockBounds.getX() - 100, airLockBounds.getCentreY() - 14, 92, 28);
+    const auto airHeader = air.removeFromTop(36);
+    stick.removeFromTop(36);
+    playModeBadge_.setBounds(airHeader.getRight() - 96, airHeader.getCentreY() - 14, 92, 28);
     constexpr int kComboWidth = 228;
     auto airCombo = air.removeFromTop(64);
     const int airComboWidth = (airCombo.getWidth() - 8) / 2;
@@ -297,9 +288,6 @@ EnvelopePanel::EnvelopePanel(OpenHatterProcessor& processor)
       decay_(processor.parameters, params::kAmpDecay, "Decay", theme::kAccentBrass),
       sustain_(processor.parameters, params::kAmpSustain, "Sustain", theme::kAccentAqua),
       release_(processor.parameters, params::kAmpRelease, "Release", theme::kAccentCoral),
-      envelopeLock_("Envelope", theme::kAccentBrass,
-          [&processor] { return processor.isSectionLocked(OpenHatterProcessor::PresetSection::envelope); },
-          [&processor](bool on) { processor.setSectionLocked(OpenHatterProcessor::PresetSection::envelope, on); }),
       gateAttachment_(*processor.parameters.getParameter(params::kAmpEnabled), [this](float value) {
           holdNotes_.setToggleState(value > .5f, juce::dontSendNotification);
           oneShot_.setToggleState(value <= .5f, juce::dontSendNotification);
@@ -317,7 +305,6 @@ EnvelopePanel::EnvelopePanel(OpenHatterProcessor& processor)
     sustain_.setTooltip("Set the level after the decay. Hold notes keeps this level until note-off.");
     release_.setTooltip("Set the fade after note-off in Hold notes mode. One-shot hits cap it at "
                         + params::formatMs(core::kOneShotMaxReleaseMs) + ".");
-    addAndMakeVisible(envelopeLock_);
     std::ranges::for_each(std::array{ &oneShot_, &holdNotes_ }, [this](juce::TextButton* button) {
         button->setToggleable(true);
         button->setColour(juce::TextButton::buttonOnColourId, theme::kAccentAqua);
@@ -467,7 +454,7 @@ void EnvelopePanel::mouseExit(const juce::MouseEvent&) {
 }
 
 void EnvelopePanel::mouseDown(const juce::MouseEvent& event) {
-    if (event.mods.isPopupMenu()) return;
+    if (event.mods.isPopupMenu() || event.mods.isAltDown()) return;
     activeHandle_ = hitTestHandle(event.position);
     if (activeHandle_ == DragHandle::none) return;
     setHandleGesture(activeHandle_, true);
@@ -542,7 +529,6 @@ void EnvelopePanel::paint(juce::Graphics& g) {
 }
 
 void EnvelopePanel::resized() {
-    envelopeLock_.setBounds(getWidth() - 67, 7, 56, 36);
     oneShot_.setBounds(getWidth() - 252, 46, 110, 38);
     holdNotes_.setBounds(getWidth() - 138, 46, 114, 38);
     layoutRow(getLocalBounds().reduced(24, 0).removeFromBottom(kEnvelopeKnobBand), { &attack_, &decay_, &sustain_, &release_ });
@@ -593,15 +579,6 @@ EffectsPanel::EffectsPanel(OpenHatterProcessor& processor)
       echoMix_(processor.parameters, params::kEchoMix, "Echo mix", theme::kAccentAqua),
       reverseMode_(processor.parameters, params::kReverseMode, "Reverse sync", theme::kAccentAqua),
       reverseMix_(processor.parameters, params::kReverseMix, "Reverse mix", theme::kAccentAqua),
-      exciterLock_("Exciter", theme::kAccentCoral,
-          [&processor] { return processor.isSectionLocked(OpenHatterProcessor::PresetSection::exciter); },
-          [&processor](bool on) { processor.setSectionLocked(OpenHatterProcessor::PresetSection::exciter, on); }),
-      dynamicsLock_("Dynamics", theme::kAccentBrass,
-          [&processor] { return processor.isSectionLocked(OpenHatterProcessor::PresetSection::dynamics); },
-          [&processor](bool on) { processor.setSectionLocked(OpenHatterProcessor::PresetSection::dynamics, on); }),
-      spaceLock_("Space", theme::kAccentAqua,
-          [&processor] { return processor.isSectionLocked(OpenHatterProcessor::PresetSection::spaceAndOutput); },
-          [&processor](bool on) { processor.setSectionLocked(OpenHatterProcessor::PresetSection::spaceAndOutput, on); }),
       reverseModeDependents_(*processor.parameters.getParameter(params::kReverseMode),
                              "Choose a Reverse sync mode to use this.", { &reverseMix_ }),
       reverbMixDependents_(*processor.parameters.getParameter(params::kReverbMix), "Raise the reverb Mix to hear this.",
@@ -629,11 +606,10 @@ EffectsPanel::EffectsPanel(OpenHatterProcessor& processor)
     reverseMode_.setTooltip("Add a reversed copy of each hit that ends on the next beat, half beat or quarter beat. "
                             "Beat 4 Auto reverses only hits on the last beat of a bar.");
     reverseMix_.setTooltip("Set the level of the reversed copy.");
-    std::ranges::for_each(std::array<juce::Component*, 21>{
+    std::ranges::for_each(std::array<juce::Component*, 18>{
              &distType_, &distDrive_, &distTone_, &distMix_, &compThresh_, &compRatio_, &compAttack_, &compRelease_,
              &compMakeup_, &compMix_, &reverbSize_, &reverbDecay_,
-             &reverbDamp_, &reverbGate_, &reverbMix_, &echoMix_, &reverseMode_, &reverseMix_,
-             &exciterLock_, &dynamicsLock_, &spaceLock_},
+             &reverbDamp_, &reverbGate_, &reverbMix_, &echoMix_, &reverseMode_, &reverseMix_ },
         [this](juce::Component* component) { addAndMakeVisible(component); });
     setAdvancedMode(false);
 }
@@ -659,10 +635,6 @@ void EffectsPanel::resized() {
     std::ranges::for_each(std::views::iota(size_t{0}, sectionBounds_.size()), [&](size_t i) {
         sectionBounds_[i] = { static_cast<int>(i) * (width + gap), 0, width, getHeight() };
     });
-    std::ranges::for_each(std::array{ std::pair{ 0, &exciterLock_ }, std::pair{ 1, &dynamicsLock_ }, std::pair{ 2, &spaceLock_ } },
-        [&](const auto& pair) {
-            pair.second->setBounds(sectionBounds_[static_cast<size_t>(pair.first)].getRight() - 67, 7, 56, 36);
-        });
 
     const auto twoRowArea = [](juce::Rectangle<int> card) {
         auto inner = card.reduced(8, 10).withTrimmedTop(36);
@@ -731,7 +703,7 @@ void PeakMeter::pushPeak(float linearPeak, double nowMs) {
 }
 
 void PeakMeter::mouseDown(const juce::MouseEvent& event) {
-    if (event.mods.isPopupMenu()) return;
+    if (event.mods.isPopupMenu() || event.mods.isAltDown()) return;
     clipped_ = false;
     repaint();
 }
@@ -796,9 +768,6 @@ OutputPanel::OutputPanel(OpenHatterProcessor& processor)
       limiterRelease_(processor.parameters, params::kLimiterRelease, "Limiter release", theme::kAccentBrass),
       limiterEnabled_(processor.parameters, params::kLimiterEnabled, "Limiter off", "Limiter on", theme::kAccentBrass),
       peakMeter_(processor.displayPeak),
-      outputLock_("Output", theme::kAccentAqua,
-          [&processor] { return processor.isSectionLocked(OpenHatterProcessor::PresetSection::output); },
-          [&processor](bool on) { processor.setSectionLocked(OpenHatterProcessor::PresetSection::output, on); }),
       limiterDependents_(*processor.parameters.getParameter(params::kLimiterEnabled), "Turn the limiter on to use this.",
                          { &limiterCeiling_, &limiterRelease_ }) {
     eqLow_.setTooltip(::suite::eq::kLowTip);
@@ -811,9 +780,9 @@ OutputPanel::OutputPanel(OpenHatterProcessor& processor)
                                "so a boost raises peaks above this ceiling.");
     outputGain_.setTooltip("Set the level after the limiter. A boost raises peaks above the limiter ceiling. "
                            "The peak meter shows the result.");
-    std::ranges::for_each(std::array<juce::Component*, 10>{
+    std::ranges::for_each(std::array<juce::Component*, 9>{
              &eqLow_, &eqMid_, &eqHigh_, &masterWidth_, &outputGain_,
-             &limiterCeiling_, &limiterRelease_, &limiterEnabled_, &peakMeter_, &outputLock_},
+             &limiterCeiling_, &limiterRelease_, &limiterEnabled_, &peakMeter_ },
         [this](juce::Component* component) { addAndMakeVisible(component); });
 }
 
@@ -822,7 +791,6 @@ void OutputPanel::paint(juce::Graphics& g) {
 }
 
 void OutputPanel::resized() {
-    outputLock_.setBounds(getWidth() - 67, 7, 56, 36);
     auto row = getLocalBounds().reduced(10, 6).withTrimmedTop(46);
     // The row follows the signal order.
     const std::array<std::pair<juce::Component*, float>, 9> items{{

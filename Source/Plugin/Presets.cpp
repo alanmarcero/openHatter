@@ -245,25 +245,6 @@ FactoryPreset makePreset(const Hat& hat, const Character& style, const NewHat* e
     } };
 }
 
-[[nodiscard]] int sectionFor(const juce::String& id) {
-    if (id == kPreBursts || id == kPreSpread || id == kPreDecay || id == kPreJitter
-        || id == kFlamSpread || id == kPreLevel || id == kClickType || id == kClickLevel
-        || id == kClickFreq || id == kBodyLevel || id == kBodyTone || id == kBodyDecay
-        || id == kKeyTracking) return 0;
-    if (id == kAmpEnabled || id == kAmpAttack || id == kAmpDecay || id == kAmpSustain || id == kAmpRelease) return 1;
-    if (id == kNoiseType || id == kExtraAirType || id == kNoiseAttack || id == kNoiseHold || id == kNoiseDecay || id == kNoiseCurve
-        || id == kNoiseHPF || id == kNoiseLPF || id == kNoiseStereoWidth || id == kNoiseLevel) return 2;
-    if (id == kDistType || id == kDistDrive || id == kDistTone || id == kDistMix) return 3;
-    if (id == kCompThresh || id == kCompRatio || id == kCompAttack || id == kCompRelease || id == kCompMakeup
-        || id == kCompMix) return 4;
-    if (id == kEqLowFreq || id == kEqLowDb || id == kEqMidFreq || id == kEqMidDb || id == kEqHighFreq
-        || id == kEqHighDb || id == kStereoWidth || id == kOutputGain || id == kLimiterCeiling
-        || id == kLimiterRelease || id == kLimiterEnabled) return 6;
-    if (id == kReverbSize || id == kReverbDecay || id == kReverbDamp || id == kReverbGate
-        || id == kReverbMix || id == kEchoMix || id == kReverseMode || id == kReverseMix) return 5;
-    return 7;
-}
-
 } // namespace
 
 const std::vector<FactoryPreset>& factoryPresets() {
@@ -302,20 +283,18 @@ const std::vector<FactoryPreset>& factoryPresets() {
 
 void applyValues(const std::vector<std::pair<juce::String, float>>& values,
                  juce::AudioProcessorValueTreeState& state,
-                 const std::array<bool, 8>& lockedSections,
                  const std::set<juce::String>& lockedParams) {
     std::ranges::for_each(values, [&](const auto& entry) {
         const auto& [paramId, value] = entry;
-        if (lockedSections[static_cast<size_t>(sectionFor(paramId))] || lockedParams.contains(paramId)) return;
+        if (lockedParams.contains(paramId)) return;
         if (auto* param = state.getParameter(paramId))
             param->setValueNotifyingHost(param->convertTo0to1(value));
     });
 }
 
 void apply(const FactoryPreset& preset, juce::AudioProcessorValueTreeState& state,
-           const std::array<bool, 8>& lockedSections,
            const std::set<juce::String>& lockedParams) {
-    applyValues(preset.values, state, lockedSections, lockedParams);
+    applyValues(preset.values, state, lockedParams);
 }
 
 } // namespace openhatter::presets

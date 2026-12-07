@@ -18,8 +18,6 @@ class OpenHatterProcessor : public juce::AudioProcessor,
                             private juce::AsyncUpdater,
                             private juce::Timer {
 public:
-    enum class PresetSection : size_t { articulation, envelope, air, exciter, dynamics, spaceAndOutput, output, performance, count };
-
     // The shared 1080 width. The Hat page stacks monitor, envelope and output, so it keeps its own, taller height.
     static constexpr int kEditorWidth = 1080;
     static constexpr int kEditorHeight = 960;
@@ -57,8 +55,6 @@ public:
 
     void triggerAudition() noexcept { auditionPending_.store(true); }
     [[nodiscard]] bool isHatLockedIn() const noexcept { return displayLockedIn.load(); }
-    [[nodiscard]] bool isSectionLocked(PresetSection section) const noexcept;
-    void setSectionLocked(PresetSection section, bool locked) noexcept;
     [[nodiscard]] bool isParamLocked(const juce::String& paramId) const;
     void setParamLocked(const juce::String& paramId, bool locked);
     void unlockAllParams();
@@ -129,7 +125,6 @@ private:
     void clearLockedWav();
     [[nodiscard]] std::vector<uint8_t> copyLockedWav() const;
     [[nodiscard]] std::vector<uint8_t> copyHostLockedWav() const;
-    [[nodiscard]] std::array<bool, static_cast<size_t>(PresetSection::count)> sectionLockSnapshot() const;
     [[nodiscard]] std::set<juce::String> paramLockSnapshot() const;
     [[nodiscard]] juce::String encodeLockedParams() const;
     void restoreLockedParams(const juce::String& encoded);
@@ -141,7 +136,6 @@ private:
     std::array<openhatter::core::MidiTrigger, kMidiEventCapacityPerBlock> midiTriggers_{};
     std::array<openhatter::core::MidiCcEvent, kMidiEventCapacityPerBlock> midiCcEvents_{};
     std::atomic<bool> auditionPending_{ false };
-    std::array<std::atomic<bool>, static_cast<size_t>(PresetSection::count)> sectionLocks_{};
     std::atomic<int> currentProgram_{ 0 };
     std::atomic<bool> legacySound_{ false };
     std::atomic<bool> presetEdited_{ false };

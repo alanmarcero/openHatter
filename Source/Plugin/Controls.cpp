@@ -306,14 +306,19 @@ void DualEqKnob::refreshMidiCc(const MidiCcMapping& mapping) {
 }
 
 void DualEqKnob::mouseDown(const juce::MouseEvent& event) {
-    if (event.mods.isPopupMenu()) {
+    if (event.mods.isPopupMenu() || event.mods.isAltDown()) {
         if (!freqPillBounds().toFloat().contains(event.position) || freqAttachment_ == nullptr) return;
         auto* param = state_.getParameter(freqId_);
         if (param == nullptr) return;
         const auto [minMidi, maxMidi] = openhatter::params::eqBandMidiLimits(freqId_);
         const int current = suite::eq::nearestMidi(freqHz_, minMidi, maxMidi);
         auto menu = suite::eq::noteMenu(minMidi, maxMidi, current, 1);
-        auto& mapping = static_cast<OpenHatterProcessor&>(state_.processor).midiCc;
+        auto& processor = static_cast<OpenHatterProcessor&>(state_.processor);
+        auto& mapping = processor.midiCc;
+        const bool locked = processor.isParamLocked(freqId_);
+        menu.addSeparator();
+        constexpr int lockItemId = 100000;
+        menu.addItem(lockItemId, "Lock Param", true, locked);
         juce::PopupMenu midiCc;
         mapping.addMenuItems(midiCc, freqId_);
         menu.addSubMenu("MIDI CC", midiCc);
@@ -325,7 +330,12 @@ void DualEqKnob::mouseDown(const juce::MouseEvent& event) {
             [safe = juce::Component::SafePointer<DualEqKnob>(this), minMidi, maxMidi,
              values = std::move(valueItems)](int itemId) {
                 if (safe == nullptr) return;
-                auto& midiMapping = static_cast<OpenHatterProcessor&>(safe->state_.processor).midiCc;
+                auto& owner = static_cast<OpenHatterProcessor&>(safe->state_.processor);
+                if (itemId == lockItemId) {
+                    owner.setParamLocked(safe->freqId_, !owner.isParamLocked(safe->freqId_));
+                    return;
+                }
+                auto& midiMapping = owner.midiCc;
                 if (midiMapping.applyMenuItem(safe->freqId_, itemId)
                     || midiMapping.applyValueMenuItem(safe->freqId_, itemId, values))
                     return;
@@ -333,7 +343,7 @@ void DualEqKnob::mouseDown(const juce::MouseEvent& event) {
                 if (!midi || safe->freqAttachment_ == nullptr) return;
                 const float hz = suite::eq::noteToHz(*midi);
                 safe->freqHz_ = hz;
-                static_cast<OpenHatterProcessor&>(safe->state_.processor).midiCc.clearOverrideFor(safe->freqId_);
+                owner.midiCc.clearOverrideFor(safe->freqId_);
                 safe->freqAttachment_->setValueAsCompleteGesture(hz);
                 safe->repaint();
             });
@@ -369,7 +379,7 @@ void DualEqKnob::mouseUp(const juce::MouseEvent&) {
 }
 
 void DualEqKnob::mouseDoubleClick(const juce::MouseEvent& event) {
-    if (event.mods.isPopupMenu()) return;
+    if (event.mods.isPopupMenu() || event.mods.isAltDown()) return;
     if (freqPillBounds().toFloat().contains(event.position)) {
         if (auto* param = state_.getParameter(freqId_)) {
             const float norm = param->convertTo0to1(freqHz_);
@@ -472,43 +482,6 @@ void Toggle::resized() {
 
 void Toggle::setTooltip(const juce::String& text) {
     button_.setTooltip(text);
-}
-
-SectionLockButton::SectionLockButton(const juce::String& sectionName, juce::Colour accent,
-                                     std::function<bool()> isLocked, std::function<void(bool)> setLocked)
-    : section_(sectionName), isLocked_(std::move(isLocked)), setLocked_(std::move(setLocked)) {
-    button_.getProperties().set("midiActionId", "section:" + sectionName);
-    button_.setToggleable(true);
-    button_.setColour(juce::TextButton::buttonOnColourId, accent);
-    button_.setColour(juce::TextButton::textColourOffId, accent);
-    button_.onClick = [this] {
-        setLocked_(!isLocked_());
-        refresh();
-    };
-    addAndMakeVisible(button_);
-    refresh();
-    startTimerHz(8);
-}
-
-SectionLockButton::~SectionLockButton() {
-    stopTimer();
-}
-
-void SectionLockButton::resized() {
-    button_.setBounds(getLocalBounds());
-}
-
-void SectionLockButton::refresh() {
-    const bool locked = isLocked_();
-    button_.setToggleState(locked, juce::dontSendNotification);
-    button_.setButtonText(locked ? "Unlock" : "Lock");
-    button_.setTitle(button_.getButtonText() + " " + section_);
-    button_.setTooltip(locked ? "Allow presets to change " + section_ + "."
-                              : "Keep " + section_ + " settings when changing presets.");
-}
-
-void SectionLockButton::timerCallback() {
-    if (button_.getToggleState() != isLocked_()) refresh();
 }
 
 void layoutRow(juce::Rectangle<int> area, std::initializer_list<juce::Component*> components) {

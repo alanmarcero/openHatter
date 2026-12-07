@@ -434,7 +434,7 @@ TEST_CASE("OpenHatter presets reset the envelope unless the envelope section is 
     processor.setCurrentProgram(1);
     CHECK(std::abs(processor.parameters.getRawParameterValue(openhatter::params::kAmpAttack)->load() - 0.15f) < 0.06f);
 
-    processor.setSectionLocked(OpenHatterProcessor::PresetSection::envelope, true);
+    processor.setParamLocked(openhatter::params::kAmpAttack, true);
     setValue(openhatter::params::kAmpAttack, 7.0f);
     processor.setCurrentProgram(2);
     CHECK(std::abs(processor.parameters.getRawParameterValue(openhatter::params::kAmpAttack)->load() - 7.0f) < 0.1f);
@@ -872,7 +872,6 @@ TEST_CASE("Earlier banks keep their saved sound across a second save", "[plugin]
     OpenHatterProcessor restored;
     restored.setStateInformation(bytes.getData(), static_cast<int>(bytes.getSize()));
     CHECK(restored.hasLegacySound());
-    CHECK(restored.isSectionLocked(OpenHatterProcessor::PresetSection::envelope));
     CHECK(std::abs(restored.parameters.getRawParameterValue(openhatter::params::kNoiseDecay)->load() - 419.0f) < .01f);
     CHECK(restored.parameters.getRawParameterValue(openhatter::params::kAmpEnabled)->load() > .5f);
     restored.setCurrentProgram(0);
@@ -1006,8 +1005,8 @@ TEST_CASE("Native editor browses, previews and edits held and one-shot hats", "[
     CHECK(processor.parameters.getRawParameterValue(openhatter::params::kRollEnabled)->load() > .5f);
     capture("performance");
     click("Effects");
-    click("Lock");
-    CHECK(processor.isSectionLocked(OpenHatterProcessor::PresetSection::exciter));
+    processor.setParamLocked(openhatter::params::kDistDrive, true);
+    CHECK(processor.isParamLocked(openhatter::params::kDistDrive));
     capture("effects");
     click("Presets");
     capture("presets");
@@ -1416,21 +1415,21 @@ TEST_CASE("Editor shortcuts and buttons undo parameter changes", "[plugin][undo]
     CHECK(std::abs(processor.parameters.getRawParameterValue(openhatter::params::kOutputGain)->load() - original) < 0.05f);
 }
 
-TEST_CASE("A/B compare restores full sound and section locks", "[plugin][ab]") {
+TEST_CASE("A/B compare restores full sound and parameter locks", "[plugin][ab]") {
     OpenHatterProcessor processor;
     auto* gain = processor.parameters.getParameter(openhatter::params::kOutputGain);
     REQUIRE(gain != nullptr);
     gain->setValueNotifyingHost(gain->convertTo0to1(3.5f));
-    processor.setSectionLocked(OpenHatterProcessor::PresetSection::envelope, true);
+    processor.setParamLocked(openhatter::params::kAmpAttack, true);
     processor.copyAbSlot(0, 1);
     gain->setValueNotifyingHost(gain->convertTo0to1(-8.0f));
-    processor.setSectionLocked(OpenHatterProcessor::PresetSection::envelope, false);
+    processor.setParamLocked(openhatter::params::kAmpAttack, false);
     processor.selectAbSlot(1);
     CHECK(std::abs(processor.parameters.getRawParameterValue(openhatter::params::kOutputGain)->load() - 3.5f) < 0.05f);
-    CHECK(processor.isSectionLocked(OpenHatterProcessor::PresetSection::envelope));
+    CHECK(processor.isParamLocked(openhatter::params::kAmpAttack));
     processor.selectAbSlot(0);
     CHECK(std::abs(processor.parameters.getRawParameterValue(openhatter::params::kOutputGain)->load() + 8.0f) < 0.05f);
-    CHECK_FALSE(processor.isSectionLocked(OpenHatterProcessor::PresetSection::envelope));
+    CHECK_FALSE(processor.isParamLocked(openhatter::params::kAmpAttack));
 }
 
 TEST_CASE("Each A/B slot keeps its own undo history", "[plugin][undo][ab]") {
@@ -1576,7 +1575,7 @@ TEST_CASE("Every control has a tooltip and a spoken title, and knobs take keyboa
         return dynamic_cast<juce::Slider*>(&component) != nullptr || dynamic_cast<juce::ComboBox*>(&component) != nullptr
             || dynamic_cast<juce::Button*>(&component) != nullptr;
     });
-    REQUIRE(controls.size() == 90);
+    REQUIRE(controls.size() == 83);
     std::ranges::for_each(controls, [](juce::Component* control) {
         INFO(control->getName() << " " << control->getComponentID());
         // JUCE speaks a button's text when the button has no title.
@@ -1736,9 +1735,9 @@ TEST_CASE("The editor opens at its design size and resizes without a fixed aspec
     CHECK(restored.editorSize() == juce::Point<int>(1480, 1120));
 }
 
-TEST_CASE("User presets load through section locks and the editor size is part of the session", "[plugin][presets][resize]") {
+TEST_CASE("User presets load through parameter locks and the editor size is part of the session", "[plugin][presets][resize]") {
     OpenHatterProcessor processor;
-    processor.setSectionLocked(OpenHatterProcessor::PresetSection::air, true);
+    processor.setParamLocked(openhatter::params::kNoiseDecay, true);
     auto* decay = processor.parameters.getParameter(openhatter::params::kNoiseDecay);
     REQUIRE(decay != nullptr);
     decay->setValueNotifyingHost(decay->convertTo0to1(180.0f));
@@ -1748,7 +1747,7 @@ TEST_CASE("User presets load through section locks and the editor size is part o
     CHECK(processor.activeUserPreset() == "Saved Hat");
     CHECK(std::abs(processor.parameters.getRawParameterValue(openhatter::params::kNoiseDecay)->load() - 900.0f) < 0.5f);
 
-    processor.setSectionLocked(OpenHatterProcessor::PresetSection::air, false);
+    processor.setParamLocked(openhatter::params::kNoiseDecay, false);
     processor.loadUserPreset(tree, "Saved Hat");
     CHECK(std::abs(processor.parameters.getRawParameterValue(openhatter::params::kNoiseDecay)->load() - 180.0f) < 0.5f);
 
@@ -1837,15 +1836,16 @@ TEST_CASE("Every RangedAudioParameter can be locked, persists across state resto
     }
     REQUIRE(lockedValues.size() == static_cast<size_t>(processor.getParameters().size()));
 
-    // Verify right-click lock menu text for unlocked vs locked + "Unlock all".
+    // Verify unified right/alt-click menu has "Lock Param" with check state + MIDI CC + Value.
     auto* firstParam = dynamic_cast<juce::RangedAudioParameter*>(processor.getParameters().getFirst());
     REQUIRE(firstParam != nullptr);
     processor.midiCc.assignCc(firstParam->getParameterID(), 127);
     const auto lockedMenu = hatEditor->buildLockMenuForParam(firstParam->getParameterID());
-    CHECK(lockedMenu.getNumItems() == 4);
+    CHECK(lockedMenu.getNumItems() == 3);
     juce::PopupMenu::MenuItemIterator it(lockedMenu);
     REQUIRE(it.next());
-    CHECK(it.getItem().text == "Unlock " + firstParam->getName(64));
+    CHECK(it.getItem().text == "Lock Param");
+    CHECK(it.getItem().isTicked);
     REQUIRE(it.next());
     CHECK(it.getItem().text == "MIDI CC");
     REQUIRE(it.getItem().subMenu);
@@ -1860,10 +1860,6 @@ TEST_CASE("Every RangedAudioParameter can be locked, persists across state resto
     CHECK(it.getItem().text == "Value");
     REQUIRE(it.getItem().subMenu);
     CHECK(it.getItem().subMenu->getNumItems() > 0);
-    REQUIRE(it.next());
-    if (it.getItem().isSeparator)
-        REQUIRE(it.next());
-    CHECK(it.getItem().text == "Unlock all");
 
     // Verify all locks survive getStateInformation / setStateInformation.
     juce::MemoryBlock state;
@@ -2106,7 +2102,6 @@ TEST_CASE("MIDI action triggers preview at its controller sample and survives a 
 TEST_CASE("MIDI action buttons fire once per press with the editor closed", "[plugin][midi][actions]") {
     OpenHatterProcessor processor;
     processor.midiCc.assignActionCc("next", 37);
-    processor.midiCc.assignActionCc("section:Air", 38);
     processor.prepareToPlay(48000.0, 128);
     juce::AudioBuffer<float> audio(2, 128);
     const auto send = [&](int cc, int value) {
@@ -2122,8 +2117,6 @@ TEST_CASE("MIDI action buttons fire once per press with the editor closed", "[pl
     send(37, 0);
     send(37, 127);
     CHECK(processor.getCurrentProgram() == 2);
-    send(38, 127);
-    CHECK(processor.isSectionLocked(OpenHatterProcessor::PresetSection::air));
 }
 
 TEST_CASE("Every editor button has a MIDI-controllable parameter or action", "[plugin][midi][actions][ui]") {

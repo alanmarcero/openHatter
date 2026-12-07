@@ -20,35 +20,14 @@ public:
     [[nodiscard]] juce::PopupMenu buildLockMenuForParam(const juce::String& paramId);
 
 private:
-    class LockOverlay final : public juce::Component, public juce::SettableTooltipClient {
+    class ContextMouseListener final : public juce::MouseListener {
     public:
-        LockOverlay(OpenHatterProcessor& processor, juce::Component& root);
-        void paint(juce::Graphics& g) override;
-        bool hitTest(int x, int y) override;
-        void mouseMove(const juce::MouseEvent& event) override;
-        void mouseDown(const juce::MouseEvent& event) override;
-
-    private:
-        struct Badge {
-            juce::Rectangle<float> bounds;
-            juce::String paramId;
-            juce::Colour colour;
-        };
-        [[nodiscard]] std::vector<Badge> collectBadges() const;
-
-        OpenHatterProcessor& processor_;
-        juce::Component& root_;
-    };
-
-    class LockMouseListener final : public juce::MouseListener {
-    public:
-        LockMouseListener(OpenHatterProcessor& processor, juce::Component& root, LockOverlay& overlay);
+        ContextMouseListener(OpenHatterProcessor& processor, juce::Component& root);
         void mouseDown(const juce::MouseEvent& event) override;
 
     private:
         OpenHatterProcessor& processor_;
         juce::Component& root_;
-        LockOverlay& overlay_;
     };
 
     enum class Page { hat, layers, pattern, effects };
@@ -66,7 +45,7 @@ private:
     juce::Component content_;
     suite::PresetLibrary presetLibrary_;
     suite::PresetBrowser presetBrowser_;
-    juce::ComboBox presetBox_;
+    MidiCcPopupGuard<juce::ComboBox> presetBox_;
     MidiCcPopupGuard<juce::TextButton> prevPresetBtn_{ "<" }, nextPresetBtn_{ ">" }, auditionBtn_{ "Preview hat" };
     MidiCcPopupGuard<juce::TextButton> hatTab_{ "Hat" }, layersTab_{ "Layers" }, patternTab_{ "Pattern" }, effectsTab_{ "Effects" };
     MidiCcPopupGuard<juce::TextButton> detailBtn_{ "Advanced controls" };
@@ -79,8 +58,7 @@ private:
     openhatter::ui::EnvelopePanel envelopePanel_;
     openhatter::ui::PerformancePanel performancePanel_;
     openhatter::ui::EffectsPanel effectsPanel_;
-    LockOverlay lockOverlay_;
-    LockMouseListener lockMouseListener_;
+    ContextMouseListener contextMouseListener_;
     juce::TooltipWindow tooltipWindow_;
     Page page_ = Page::hat;
 

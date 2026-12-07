@@ -67,8 +67,6 @@ private:
     Knob clickLevel_;
     Knob clickFreq_;
 
-    SectionLockButton articulationLock_;
-    SectionLockButton airLock_;
     juce::Label playModeBadge_;
     juce::ParameterAttachment holdAttachment_;
     juce::ParameterAttachment extraAirAttachment_;
@@ -108,7 +106,6 @@ private:
     OpenHatterProcessor& processor_;
     MidiCcPopupGuard<juce::TextButton> oneShot_{ "One-shot" }, holdNotes_{ "Hold notes" };
     Knob attack_, decay_, sustain_, release_;
-    SectionLockButton envelopeLock_;
     juce::ParameterAttachment gateAttachment_;
     DragHandle hoverHandle_ = DragHandle::none;
     DragHandle activeHandle_ = DragHandle::none;
@@ -155,9 +152,6 @@ private:
     Knob echoMix_;
     Choice reverseMode_;
     Knob reverseMix_;
-    SectionLockButton exciterLock_;
-    SectionLockButton dynamicsLock_;
-    SectionLockButton spaceLock_;
     DependsOn reverseModeDependents_;
     DependsOn reverbMixDependents_;
     DependsOn exciterMixDependents_;
@@ -206,7 +200,6 @@ private:
     Knob limiterRelease_;
     Toggle limiterEnabled_;
     PeakMeter peakMeter_;
-    SectionLockButton outputLock_;
     DependsOn limiterDependents_;
 };
 

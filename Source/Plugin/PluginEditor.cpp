@@ -57,21 +57,25 @@ struct LockMenuSpec {
     juce::PopupMenu menu;
     std::vector<juce::String> itemParams;
     std::vector<std::vector<float>> valueItems;
-    int unlockAllId = 0;
 };
 
 [[nodiscard]] LockMenuSpec buildLockMenuSpec(const std::vector<juce::String>& targets,
                                              OpenHatterProcessor& processor) {
     LockMenuSpec spec;
+    juce::PopupMenu lockSubmenu;
     std::ranges::for_each(targets, [&](const auto& paramId) {
         auto* param = processor.parameters.getParameter(paramId);
         if (param == nullptr)
             return;
         const bool locked = processor.isParamLocked(paramId);
         spec.itemParams.push_back(paramId);
-        spec.menu.addItem(static_cast<int>(spec.itemParams.size()),
-                          (locked ? "Unlock " : "Lock ") + param->getName(64));
+        lockSubmenu.addItem(static_cast<int>(spec.itemParams.size()), param->getName(64), true, locked);
     });
+    if (spec.itemParams.size() == 1) {
+        spec.menu.addItem(1, "Lock Param", true, processor.isParamLocked(spec.itemParams.front()));
+    } else if (!spec.itemParams.empty()) {
+        spec.menu.addSubMenu("Lock Param", lockSubmenu);
+    }
     constexpr int valFirstId = 20000;
     constexpr int valItemCount = 100;
     juce::PopupMenu midiCc;
@@ -98,30 +102,7 @@ struct LockMenuSpec {
         spec.menu.addSubMenu("MIDI CC", midiCc);
         spec.menu.addSubMenu("Value", valueMenu);
     }
-    if (!spec.itemParams.empty() && processor.hasAnyLock()) {
-        spec.unlockAllId = static_cast<int>(spec.itemParams.size()) + 1;
-        spec.menu.addSeparator();
-        spec.menu.addItem(spec.unlockAllId, "Unlock all");
-    }
     return spec;
-}
-
-void drawPadlock(juce::Graphics& g, juce::Rectangle<float> box, juce::Colour colour = theme::kAccentBrass) {
-    const float w = box.getWidth();
-    const float h = box.getHeight();
-    const float cx = box.getCentreX();
-    const juce::Rectangle<float> body(cx - w * 0.34f, box.getY() + h * 0.44f, w * 0.68f, h * 0.48f);
-    const float shackleR = w * 0.22f;
-    juce::Path shackle;
-    shackle.addArc(cx - shackleR, box.getY() + h * 0.14f, shackleR * 2.0f, shackleR * 2.0f,
-                   juce::MathConstants<float>::pi * 1.0f, juce::MathConstants<float>::pi * 2.0f, true);
-    g.setColour(theme::kBackground.withAlpha(0.88f));
-    g.fillRoundedRectangle(box, 3.0f);
-    g.setColour(colour);
-    g.strokePath(shackle, juce::PathStrokeType(1.6f));
-    g.fillRoundedRectangle(body, 2.0f);
-    g.setColour(theme::kBackground);
-    g.fillEllipse(cx - 1.3f, body.getCentreY() - 1.3f, 2.6f, 2.6f);
 }
 
 [[nodiscard]] bool hasParamInTree(const juce::Component& parent,
@@ -140,102 +121,11 @@ void drawPadlock(juce::Graphics& g, juce::Rectangle<float> box, juce::Colour col
 
 } // namespace
 
-OpenHatterEditor::LockOverlay::LockOverlay(OpenHatterProcessor& processor, juce::Component& root)
-    : processor_(processor), root_(root) {
-    setInterceptsMouseClicks(true, false);
-}
+OpenHatterEditor::ContextMouseListener::ContextMouseListener(OpenHatterProcessor& processor, juce::Component& root)
+    : processor_(processor), root_(root) {}
 
-std::vector<OpenHatterEditor::LockOverlay::Badge> OpenHatterEditor::LockOverlay::collectBadges() const {
-    std::vector<Badge> badges;
-    const auto walk = [&](auto&& self, juce::Component& parent) -> void {
-        for (auto* child : parent.getChildren()) {
-            if (child == this || !child->isVisible())
-                continue;
-            if (auto* eq = dynamic_cast<openhatter::ui::DualEqKnob*>(child)) {
-                if (processor_.isParamLocked(eq->dbId())) {
-                    const auto pill = getLocalArea(eq, eq->dbPillBounds()).toFloat();
-                    badges.push_back({ { pill.getRight() - 11.0f, pill.getY() - 3.0f, 12.0f, 12.0f },
-                                       eq->dbId(), theme::kAccentBrass });
-                }
-                if (processor_.isParamLocked(eq->freqId())) {
-                    const auto pill = getLocalArea(eq, eq->freqPillBounds()).toFloat();
-                    badges.push_back({ { pill.getRight() - 11.0f, pill.getY() - 3.0f, 12.0f, 12.0f },
-                                       eq->freqId(), theme::kAccentAqua });
-                }
-                continue;
-            }
-            if (const auto id = directParamId(*child, processor_.parameters); id.isNotEmpty()) {
-                const bool bankLocked = id == openhatter::params::kPreset
-                    && processor_.isParamLocked(openhatter::params::kPresetBank);
-                if (processor_.isParamLocked(id) || bankLocked) {
-                    const auto badgeId = processor_.isParamLocked(id)
-                        ? id
-                        : juce::String(openhatter::params::kPresetBank);
-                    auto* host = child;
-                    if (auto* parentKnob = dynamic_cast<openhatter::ui::Knob*>(child->getParentComponent()))
-                        host = parentKnob;
-                    else if (auto* parentChoice = dynamic_cast<openhatter::ui::Choice*>(child->getParentComponent()))
-                        host = parentChoice;
-                    const auto area = getLocalArea(host, host->getLocalBounds()).toFloat();
-                    juce::Rectangle<float> box{ area.getRight() - 16.0f, area.getY() + 2.0f, 14.0f, 14.0f };
-                    if (dynamic_cast<juce::ComboBox*>(host) != nullptr)
-                        box.setX(area.getRight() - 30.0f);
-                    else if (dynamic_cast<juce::Button*>(host) != nullptr)
-                        box = { area.getRight() - 19.0f, area.getY() + 4.0f, 14.0f, 14.0f };
-                    badges.push_back({ box, badgeId, theme::kAccentBrass });
-                }
-                continue;
-            }
-            self(self, *child);
-        }
-    };
-    walk(walk, root_);
-    return badges;
-}
-
-void OpenHatterEditor::LockOverlay::paint(juce::Graphics& g) {
-    for (const auto& badge : collectBadges())
-        drawPadlock(g, badge.bounds, badge.colour);
-}
-
-bool OpenHatterEditor::LockOverlay::hitTest(int x, int y) {
-    const auto pos = juce::Point<int>(x, y).toFloat();
-    for (const auto& badge : collectBadges()) {
-        if (badge.bounds.expanded(2.0f).contains(pos))
-            return true;
-    }
-    return false;
-}
-
-void OpenHatterEditor::LockOverlay::mouseMove(const juce::MouseEvent& event) {
-    for (const auto& badge : collectBadges()) {
-        if (badge.bounds.expanded(2.0f).contains(event.position)) {
-            if (auto* param = processor_.parameters.getParameter(badge.paramId))
-                setTooltip("Locked: " + param->getName(64) + " (click to unlock)");
-            return;
-        }
-    }
-    setTooltip({});
-}
-
-void OpenHatterEditor::LockOverlay::mouseDown(const juce::MouseEvent& event) {
-    for (const auto& badge : collectBadges()) {
-        if (!badge.bounds.expanded(2.0f).contains(event.position))
-            continue;
-        processor_.setParamLocked(badge.paramId, false);
-        setTooltip({});
-        repaint();
-        return;
-    }
-}
-
-OpenHatterEditor::LockMouseListener::LockMouseListener(OpenHatterProcessor& processor,
-                                                       juce::Component& root,
-                                                       LockOverlay& overlay)
-    : processor_(processor), root_(root), overlay_(overlay) {}
-
-void OpenHatterEditor::LockMouseListener::mouseDown(const juce::MouseEvent& event) {
-    if (!event.mods.isPopupMenu() || event.eventComponent == nullptr)
+void OpenHatterEditor::ContextMouseListener::mouseDown(const juce::MouseEvent& event) {
+    if ((!event.mods.isPopupMenu() && !event.mods.isAltDown()) || event.eventComponent == nullptr)
         return;
     if (dynamic_cast<juce::TextEditor*>(event.eventComponent) != nullptr)
         return;
@@ -266,8 +156,7 @@ void OpenHatterEditor::LockMouseListener::mouseDown(const juce::MouseEvent& even
     spec.menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(event.eventComponent),
                             [this, safe = juce::Component::SafePointer<juce::Component>(&root_),
                              itemParams = std::move(spec.itemParams),
-                             valueItems = std::move(spec.valueItems),
-                             unlockAllId = spec.unlockAllId](int result) {
+                             valueItems = std::move(spec.valueItems)](int result) {
         if (safe == nullptr || result <= 0)
             return;
         if (result >= 20000) {
@@ -283,16 +172,10 @@ void OpenHatterEditor::LockMouseListener::mouseDown(const juce::MouseEvent& even
                 processor_.midiCc.applyMenuItem(itemParams[index], result, 10000 + static_cast<int>(index) * 129);
             return;
         }
-        if (result == unlockAllId) {
-            processor_.unlockAllLocks();
-            overlay_.repaint();
-            return;
-        }
         if (static_cast<size_t>(result) <= itemParams.size()) {
             const auto& id = itemParams[static_cast<size_t>(result - 1)];
             processor_.setParamLocked(id, !processor_.isParamLocked(id));
         }
-        overlay_.repaint();
     });
 }
 
@@ -303,8 +186,7 @@ OpenHatterEditor::OpenHatterEditor(OpenHatterProcessor& processorToEdit)
       suiteBar_([this] { return processor_.createHatWavFile(); }),
       midiPanel_(processorToEdit), synthPanel_(processorToEdit), outputPanel_(processorToEdit),
       envelopePanel_(processorToEdit), performancePanel_(processorToEdit), effectsPanel_(processorToEdit),
-      lockOverlay_(processorToEdit, content_),
-      lockMouseListener_(processorToEdit, content_, lockOverlay_),
+      contextMouseListener_(processorToEdit, content_),
       tooltipWindow_(this, 500) {
     setLookAndFeel(&lookAndFeel_);
     setWantsKeyboardFocus(true);
@@ -419,8 +301,7 @@ OpenHatterEditor::OpenHatterEditor(OpenHatterProcessor& processorToEdit)
              &midiPanel_, &synthPanel_, &outputPanel_, &envelopePanel_, &performancePanel_, &effectsPanel_ })
         content_.addAndMakeVisible(child);
     content_.addChildComponent(presetBrowser_);
-    content_.addAndMakeVisible(lockOverlay_);
-    content_.addMouseListener(&lockMouseListener_, true);
+    content_.addMouseListener(&contextMouseListener_, true);
     const auto bindEdits = [&](auto&& self, juce::Component& parent) -> void {
         for (auto* child : parent.getChildren()) {
             const auto id = child->getComponentID();
@@ -444,7 +325,7 @@ OpenHatterEditor::OpenHatterEditor(OpenHatterProcessor& processorToEdit)
 
 OpenHatterEditor::~OpenHatterEditor() {
     stopTimer();
-    content_.removeMouseListener(&lockMouseListener_);
+    content_.removeMouseListener(&contextMouseListener_);
     setLookAndFeel(nullptr);
 }
 
@@ -549,7 +430,6 @@ void OpenHatterEditor::setPage(Page page) {
     envelopePanel_.setVisible(hat);
     performancePanel_.setVisible(page == Page::pattern && !browser);
     effectsPanel_.setVisible(page == Page::effects && !browser);
-    lockOverlay_.toFront(false);
     presetBrowser_.toFront(false);
     layoutContent();
 }
@@ -597,17 +477,6 @@ bool OpenHatterEditor::keyPressed(const juce::KeyPress& key) {
         }
     }
     const auto code = juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(key.getKeyCode()));
-    if (key.getModifiers().isCommandDown() && code == 'L') {
-        if (auto* focused = juce::Component::getCurrentlyFocusedComponent()) {
-            const auto targets = resolveLockTargets(focused, content_, processor_.parameters);
-            if (!targets.empty()) {
-                for (const auto& id : targets)
-                    processor_.setParamLocked(id, !processor_.isParamLocked(id));
-                lockOverlay_.repaint();
-                return true;
-            }
-        }
-    }
     if (key.getModifiers().isCommandDown() && code == 'Z') {
         if (key.getModifiers().isShiftDown())
             processor_.redo();
@@ -690,5 +559,4 @@ void OpenHatterEditor::layoutContent() {
     outputPanel_.setBounds(hat.removeFromBottom(outputHeight));
     hat.removeFromBottom(gap);
     envelopePanel_.setBounds(hat);
-    lockOverlay_.setBounds(content_.getLocalBounds());
 }

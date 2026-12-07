@@ -24,7 +24,6 @@ OpenHatterProcessor::OpenHatterProcessor()
           .withOutput("Chick", juce::AudioChannelSet::stereo(), false)
           .withOutput("Reverb", juce::AudioChannelSet::stereo(), false)),
       parameters(*this, nullptr, "PARAMETERS", openhatter::params::createParameterLayout()) {
-    for (auto& lock : sectionLocks_) lock.store(false, std::memory_order_relaxed);
     parameterUndo_ = std::make_unique<suite::ParameterUndo>(*this,
         [this] {
             auto state = parameters.copyState();
@@ -116,15 +115,6 @@ void OpenHatterProcessor::dispatchMidiActions() {
         else if (id == "export") {
             const auto file = createHatWavFile();
             if (file.existsAsFile()) file.revealToUser();
-        } else {
-            const std::array<std::pair<const char*, PresetSection>, 7> sections{{
-                {"section:Articulation", PresetSection::articulation}, {"section:Air", PresetSection::air},
-                {"section:Envelope", PresetSection::envelope}, {"section:Exciter", PresetSection::exciter},
-                {"section:Dynamics", PresetSection::dynamics}, {"section:Space", PresetSection::spaceAndOutput},
-                {"section:Output", PresetSection::output}
-            }};
-            for (const auto& [name, section] : sections)
-                if (id == name) setSectionLocked(section, !isSectionLocked(section));
         }
     }
 }
@@ -335,7 +325,7 @@ void OpenHatterProcessor::setCurrentProgram(int index) {
             currentProgram_ = index;
         parameterUndo_->beginChange();
         settingProgram_.store(true);
-        openhatter::presets::apply(presets[static_cast<size_t>(index)], parameters, sectionLockSnapshot(), lockedParams);
+        openhatter::presets::apply(presets[static_cast<size_t>(index)], parameters, lockedParams);
         if (!presetLocked) {
             midiCc.clearOverrideFor(openhatter::params::kPresetBank);
             midiCc.clearOverrideFor(openhatter::params::kPreset);
@@ -361,9 +351,6 @@ void OpenHatterProcessor::getStateInformation(juce::MemoryBlock& destData) {
     state.setProperty("preset_catalog_version", 7, nullptr);
     state.setProperty("legacy_sound", hasLegacySound(), nullptr);
     state.setProperty("preset_edited", presetEdited_.load(), nullptr);
-    std::ranges::for_each(std::views::iota(size_t{0}, sectionLocks_.size()), [&](size_t i) {
-        state.setProperty("section_lock_" + juce::String(i), sectionLocks_[i].load(std::memory_order_relaxed), nullptr);
-    });
     state.setProperty("locked_params", encodeLockedParams(), nullptr);
     const auto wav = copyHostLockedWav();
     if (!wav.empty())
@@ -381,24 +368,6 @@ void OpenHatterProcessor::getStateInformation(juce::MemoryBlock& destData) {
 void OpenHatterProcessor::setStateInformation(const void* data, int sizeInBytes) {
     applyBinaryState(data, sizeInBytes, true);
     parameterUndo_->clearAll();
-}
-
-bool OpenHatterProcessor::isSectionLocked(PresetSection section) const noexcept {
-    const auto index = static_cast<size_t>(section);
-    return index < sectionLocks_.size() && sectionLocks_[index].load(std::memory_order_relaxed);
-}
-
-void OpenHatterProcessor::setSectionLocked(PresetSection section, bool locked) noexcept {
-    const auto index = static_cast<size_t>(section);
-    if (index < sectionLocks_.size()) sectionLocks_[index].store(locked, std::memory_order_relaxed);
-}
-
-std::array<bool, static_cast<size_t>(OpenHatterProcessor::PresetSection::count)>
-OpenHatterProcessor::sectionLockSnapshot() const {
-    std::array<bool, static_cast<size_t>(PresetSection::count)> locks{};
-    for (size_t i = 0; i < locks.size(); ++i)
-        locks[i] = sectionLocks_[i].load(std::memory_order_relaxed);
-    return locks;
 }
 
 bool OpenHatterProcessor::isParamLocked(const juce::String& paramId) const {
@@ -422,17 +391,11 @@ void OpenHatterProcessor::unlockAllParams() {
 }
 
 bool OpenHatterProcessor::hasAnyLock() const {
-    for (const auto& lock : sectionLocks_) {
-        if (lock.load(std::memory_order_relaxed))
-            return true;
-    }
     std::lock_guard<std::mutex> guard(paramLockMutex_);
     return !lockedParams_.empty();
 }
 
 void OpenHatterProcessor::unlockAllLocks() {
-    for (auto& lock : sectionLocks_)
-        lock.store(false, std::memory_order_relaxed);
     unlockAllParams();
 }
 
@@ -554,7 +517,7 @@ void OpenHatterProcessor::loadUserPreset(const juce::ValueTree& state, const juc
     if (!hasExtraAir)
         values.emplace_back(openhatter::params::kExtraAirType, 0.0f);
     parameterUndo_->beginChange();
-    openhatter::presets::applyValues(values, parameters, sectionLockSnapshot(), paramLockSnapshot());
+    openhatter::presets::applyValues(values, parameters, paramLockSnapshot());
     setLoadedPreset(name);
     parameterUndo_->endChange();
 }
@@ -581,8 +544,6 @@ juce::ValueTree OpenHatterProcessor::currentPresetTree() {
     stripSlotExtras(tree);
     std::ranges::for_each(std::array{ "locked_wav", "locked_params", "preset_catalog_version", "legacy_sound", "user_preset", "preset_edited" },
         [&tree](const char* key) { tree.removeProperty(key, nullptr); });
-    for (size_t i = 0; i < sectionLocks_.size(); ++i)
-        tree.removeProperty("section_lock_" + juce::String(i), nullptr);
     std::vector<juce::ValueTree> drop;
     for (const auto& child : tree) {
         const auto id = child.getProperty("id").toString();
@@ -663,11 +624,6 @@ void OpenHatterProcessor::applyBinaryState(const void* data, int sizeInBytes, bo
         });
     }
     legacySound_.store(catalog != 7 || static_cast<bool>(state.getProperty("legacy_sound", false)));
-    std::ranges::for_each(std::views::iota(size_t{0}, sectionLocks_.size()), [&](size_t i) {
-        const auto property = "section_lock_" + juce::String(i);
-        sectionLocks_[i].store(catalog >= 2 && static_cast<bool>(state.getProperty(property, false)),
-                               std::memory_order_relaxed);
-    });
     restoreLockedParams(state.getProperty("locked_params", "").toString());
     currentProgram_ = readProgramIndexFromParameters();
     presetEdited_.store(static_cast<bool>(state.getProperty("preset_edited", false)));
@@ -705,9 +661,6 @@ juce::MemoryBlock OpenHatterProcessor::captureSlotState() {
     state.setProperty("preset_catalog_version", 7, nullptr);
     state.setProperty("legacy_sound", hasLegacySound(), nullptr);
     state.setProperty("preset_edited", presetEdited_.load(), nullptr);
-    std::ranges::for_each(std::views::iota(size_t{0}, sectionLocks_.size()), [&](size_t i) {
-        state.setProperty("section_lock_" + juce::String(i), sectionLocks_[i].load(std::memory_order_relaxed), nullptr);
-    });
     state.setProperty("locked_params", encodeLockedParams(), nullptr);
     const auto wav = copyHostLockedWav();
     if (!wav.empty())

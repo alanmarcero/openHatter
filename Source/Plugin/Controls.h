@@ -118,12 +118,12 @@ public:
     Choice(Apvts& state, const juce::String& parameterId, const juce::String& title, juce::Colour accent);
     void resized() override;
     void bind(Apvts& state, const juce::String& parameterId);
-    [[nodiscard]] juce::ComboBox& box() noexcept { return box_; }
+    juce::ComboBox& box() noexcept { return box_; }
 
 private:
     void showTooltip(const juce::String& text) override;
 
-    juce::ComboBox box_;
+    MidiCcPopupGuard<juce::ComboBox> box_;
     juce::Label title_;
     std::unique_ptr<Apvts::ComboBoxAttachment> attachment_;
 };
@@ -138,22 +138,6 @@ public:
 private:
     MidiCcPopupGuard<juce::TextButton> button_;
     Apvts::ButtonAttachment attachment_;
-};
-
-class SectionLockButton : public juce::Component, private juce::Timer {
-public:
-    SectionLockButton(const juce::String& sectionName, juce::Colour accent,
-                      std::function<bool()> isLocked, std::function<void(bool)> setLocked);
-    ~SectionLockButton() override;
-    void resized() override;
-    void refresh();
-
-private:
-    void timerCallback() override;
-    MidiCcPopupGuard<juce::TextButton> button_;
-    juce::String section_;
-    std::function<bool()> isLocked_;
-    std::function<void(bool)> setLocked_;
 };
 
 void layoutRow(juce::Rectangle<int> area, std::initializer_list<juce::Component*> components);

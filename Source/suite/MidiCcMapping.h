@@ -28,16 +28,13 @@ public:
             byRaw_.emplace(raw, entry.get());
             entries_.push_back(std::move(entry));
         }
-        for (const auto& [id, title] : std::array<std::pair<const char*, const char*>, 27>{{
+        for (const auto& [id, title] : std::array<std::pair<const char*, const char*>, 20>{{
             {"preview", "Preview hat"}, {"previous", "Previous preset"}, {"next", "Next preset"},
             {"undo", "Undo"}, {"redo", "Redo"}, {"slotA", "Slot A"}, {"slotB", "Slot B"},
             {"copyA", "Copy A to B"}, {"copyB", "Copy B to A"}, {"presets", "Preset browser"},
             {"favorites", "Favorites"}, {"save", "Save preset"}, {"rename", "Rename preset"}, {"delete", "Delete preset"},
             {"export", "Export WAV"}, {"pageHat", "Hat page"}, {"pageLayers", "Layers page"},
-            {"pagePattern", "Pattern page"}, {"pageEffects", "Effects page"}, {"advanced", "Advanced controls"},
-            {"section:Articulation", "Lock articulation"}, {"section:Air", "Lock air"},
-            {"section:Envelope", "Lock envelope"}, {"section:Exciter", "Lock exciter"},
-            {"section:Dynamics", "Lock dynamics"}, {"section:Space", "Lock space"}, {"section:Output", "Lock output"}
+            {"pagePattern", "Pattern page"}, {"pageEffects", "Effects page"}, {"advanced", "Advanced controls"}
         }}) {
             auto action = std::make_unique<Action>();
             action->id = id;
