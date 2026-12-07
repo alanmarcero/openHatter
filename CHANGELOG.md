@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.9.2
+
+- Unifies parameter locking across all parameters under a single Right/Alt-click `Lock Param` menu item (checked when enabled) and removes separate lock icons and section locks.
+- Adds a Value submenu alongside MIDI CC in knob/control right-click menus.
+
 ## v4.9.1
 
 - Widen the **Limiter on** button and **Reverse sync** selector at minimum window width so Windows DirectWrite text metrics never clip.
