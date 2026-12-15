@@ -47,12 +47,14 @@ OpenHatterProcessor::OpenHatterProcessor()
     });
     parameterUndo_->clearAll();
     ab_.prime(captureSlotState());
+    lastSession_.initialize();
     if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) startTimerHz(30);
 }
 
 OpenHatterProcessor::~OpenHatterProcessor() {
     stopTimer();
     cancelPendingUpdate();
+    lastSession_.shutdown();
     std::ranges::for_each(getParameters(), [this](juce::AudioProcessorParameter* parameter) {
         parameters.removeParameterListener(dynamic_cast<juce::RangedAudioParameter*>(parameter)->getParameterID(), this);
     });
@@ -338,6 +340,8 @@ void OpenHatterProcessor::setCurrentProgram(int index) {
         settingProgram_.store(false);
         setLoadedPreset({});
         parameterUndo_->endChange();
+        updateHostDisplay(ChangeDetails().withProgramChanged(true).withNonParameterStateChanged(true));
+        lastSession_.markDirty();
     }
 }
 
@@ -366,8 +370,14 @@ void OpenHatterProcessor::getStateInformation(juce::MemoryBlock& destData) {
 }
 
 void OpenHatterProcessor::setStateInformation(const void* data, int sizeInBytes) {
-    applyBinaryState(data, sizeInBytes, true);
-    parameterUndo_->clearAll();
+    if (lastSession_.shouldIgnoreIncomingState())
+        return;
+    {
+        auto suppressDirty = lastSession_.suppressMarkingDirty();
+        applyBinaryState(data, sizeInBytes, true);
+        parameterUndo_->clearAll();
+    }
+    lastSession_.onExternalStateRestored();
 }
 
 bool OpenHatterProcessor::isParamLocked(const juce::String& paramId) const {
@@ -378,16 +388,22 @@ bool OpenHatterProcessor::isParamLocked(const juce::String& paramId) const {
 void OpenHatterProcessor::setParamLocked(const juce::String& paramId, bool locked) {
     if (paramId.isEmpty())
         return;
-    std::lock_guard<std::mutex> guard(paramLockMutex_);
-    if (locked)
-        lockedParams_.insert(paramId);
-    else
-        lockedParams_.erase(paramId);
+    {
+        std::lock_guard<std::mutex> guard(paramLockMutex_);
+        if (locked)
+            lockedParams_.insert(paramId);
+        else
+            lockedParams_.erase(paramId);
+    }
+    lastSession_.markDirty();
 }
 
 void OpenHatterProcessor::unlockAllParams() {
-    std::lock_guard<std::mutex> guard(paramLockMutex_);
-    lockedParams_.clear();
+    {
+        std::lock_guard<std::mutex> guard(paramLockMutex_);
+        lockedParams_.clear();
+    }
+    lastSession_.markDirty();
 }
 
 bool OpenHatterProcessor::hasAnyLock() const {
@@ -437,6 +453,8 @@ void OpenHatterProcessor::selectAbSlot(int slot) {
     ab_.storeActive(captureSlotState());
     ab_.setActive(slot);
     restoreSlotState(ab_.slot(slot));
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    lastSession_.markDirty();
 }
 
 void OpenHatterProcessor::copyAbSlot(int from, int to) {
@@ -449,12 +467,18 @@ void OpenHatterProcessor::copyAbSlot(int from, int to) {
     parameterUndo_->clearSlot(to);
     if (ab_.active() == to)
         restoreSlotState(ab_.slot(to));
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    lastSession_.markDirty();
 }
 
 void OpenHatterProcessor::setEditorSize(int width, int height) noexcept {
     const auto fitted = fitEditorSize(width, height);
-    editorWidth_ = fitted.x;
-    editorHeight_ = fitted.y;
+    if (fitted.x != editorWidth_ || fitted.y != editorHeight_) {
+        editorWidth_ = fitted.x;
+        editorHeight_ = fitted.y;
+        if (getActiveEditor() != nullptr)
+            lastSession_.markDirty();
+    }
 }
 
 juce::Point<int> OpenHatterProcessor::fitEditorSize(int width, int height) noexcept {
@@ -520,6 +544,8 @@ void OpenHatterProcessor::loadUserPreset(const juce::ValueTree& state, const juc
     openhatter::presets::applyValues(values, parameters, paramLockSnapshot());
     setLoadedPreset(name);
     parameterUndo_->endChange();
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    lastSession_.markDirty();
 }
 
 void OpenHatterProcessor::setLoadedPreset(const juce::String& name) {
