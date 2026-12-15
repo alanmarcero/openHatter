@@ -1575,7 +1575,7 @@ TEST_CASE("Every control has a tooltip and a spoken title, and knobs take keyboa
         return dynamic_cast<juce::Slider*>(&component) != nullptr || dynamic_cast<juce::ComboBox*>(&component) != nullptr
             || dynamic_cast<juce::Button*>(&component) != nullptr;
     });
-    REQUIRE(controls.size() == 83);
+    REQUIRE(controls.size() == 86);
     std::ranges::for_each(controls, [](juce::Component* control) {
         INFO(control->getName() << " " << control->getComponentID());
         // JUCE speaks a button's text when the button has no title.

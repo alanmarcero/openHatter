@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "../suite/MidiCcSpans.h"
+#include "../suite/PresetLibrary.h"
 #include "Parameters.h"
 #include "PluginEditor.h"
 #include "Presets.h"
@@ -47,6 +48,20 @@ OpenHatterProcessor::OpenHatterProcessor()
     });
     parameterUndo_->clearAll();
     ab_.prime(captureSlotState());
+    (void)suite::StandaloneAudioBridge::instance();
+    extendedSettings_.qwertyCaptureEnabled = (wrapperType == wrapperType_Standalone);
+    if (wrapperType != wrapperType_Undefined)
+        extendedSettings_.loadDefaults("openHatter");
+    rtSettings_.publish(extendedSettings_.rt);
+    userBanksRoot_ = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                         .getChildFile("Alan Marcero")
+                         .getChildFile("openHatter")
+                         .getChildFile("UserBanks");
+    patchManager_ = suite::PatchBankManager("openHatter");
+    if (wrapperType != wrapperType_Undefined)
+        patchManager_.loadDatabase();
+    refreshPatchBanks();
+    lastLoadedState_ = currentPresetTree();
     lastSession_.initialize();
     if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) startTimerHz(30);
 }
@@ -95,14 +110,37 @@ void OpenHatterProcessor::syncPresetFromParameters() {
 }
 
 void OpenHatterProcessor::timerCallback() {
+    servicePendingMidiProgram();
     dispatchMidiActions();
     serviceLockIn();
 }
 
+void OpenHatterProcessor::triggerPanic() noexcept {
+    panicPending_.store(true, std::memory_order_release);
+    midiCc.clearPerformance();
+}
+
+void OpenHatterProcessor::servicePendingMidiProgram() {
+    const int target = pendingMidiProgram_.exchange(-1, std::memory_order_acq_rel);
+    if (target >= 0 && target < getNumPrograms())
+        setCurrentProgram(target);
+}
+
+void OpenHatterProcessor::applyExtendedSettings(const suite::ExtendedSettings& next) {
+    extendedSettings_ = next;
+    rtSettings_.publish(extendedSettings_.rt);
+    lastSession_.markDirty();
+}
+
 void OpenHatterProcessor::dispatchMidiActions() {
+    servicePendingMidiProgram();
     syncPresetFromParameters();
     juce::String id;
     while (midiCc.popAction(id)) {
+        if (id == "panic") {
+            triggerPanic();
+            continue;
+        }
         if (auto* editor = dynamic_cast<OpenHatterEditor*>(getActiveEditor()))
             if (editor->performMidiAction(id)) continue;
         if (id == "next" || id == "previous") {
@@ -172,11 +210,18 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         }
     }
 
+    const auto rt = rtSettings_.read();
+    if (panicPending_.exchange(false, std::memory_order_acq_rel)) {
+        engine_.panic();
+        pitchBendSemis_ = 0.0f;
+    }
+
     auto airOutput = getBusBuffer(buffer, false, 1);
     auto chickOutput = getBusBuffer(buffer, false, 2);
     auto reverbOutput = getBusBuffer(buffer, false, 3);
 
     const double beatsPerSample = (std::isfinite(transport.bpm) && transport.bpm > 0.0 ? transport.bpm : 138.0) / (60.0 * sampleRate_);
+    const auto scaleType = static_cast<suite::ScaleLockType>(rt.scaleLockType);
     auto nextMidi = midi.cbegin();
     bool audition = auditionPending_.exchange(false);
     float blockPeak = 0.0f;
@@ -194,6 +239,8 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                 midiCcEvents_[ccEventCount++] = event;
         };
         int auditionNote = displayMidiNoteNumber.load(std::memory_order_relaxed);
+        bool sustainChanged = false;
+        bool sustainValue = false;
 
         for (; nextMidi != midi.cend(); ++nextMidi) {
             const auto meta = *nextMidi;
@@ -201,9 +248,15 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
             if (meta.numBytes > 3) continue;
             const int offset = std::max(0, meta.samplePosition - start);
             const auto msg = meta.getMessage();
+            if (rt.midiChannelFilter > 0 && msg.getChannel() > 0 && msg.getChannel() != rt.midiChannelFilter)
+                continue;
             if (msg.isNoteOn()) {
-                const float vel = msg.getFloatVelocity();
-                auditionNote = msg.getNoteNumber();
+                const int rawNote = msg.getNoteNumber();
+                const int note = (scaleType == suite::ScaleLockType::Off)
+                    ? rawNote
+                    : suite::applyScaleLock(rawNote, rt.scaleLockRoot, scaleType);
+                const float vel = suite::shapeCurve01(msg.getFloatVelocity(), rt.velocityCurve);
+                auditionNote = note;
                 displayMidiNoteNumber.store(auditionNote, std::memory_order_relaxed);
                 displayNoteCount.fetch_add(1);
                 displayMidiFrequency.store(openhatter::core::midiNoteToHz(auditionNote), std::memory_order_relaxed);
@@ -211,27 +264,60 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                 displayVelocity.store(vel, std::memory_order_relaxed);
                 appendTrigger({
                     .sampleOffset = offset,
-                    .noteNumber = msg.getNoteNumber(),
+                    .noteNumber = note,
                     .velocity = vel,
                     .audition = false,
                     .midiChannel = msg.getChannel()
                 });
             } else if (msg.isNoteOff()) {
+                const int rawNote = msg.getNoteNumber();
+                const int note = (scaleType == suite::ScaleLockType::Off)
+                    ? rawNote
+                    : suite::applyScaleLock(rawNote, rt.scaleLockRoot, scaleType);
                 appendTrigger({
                     .sampleOffset = offset,
-                    .noteNumber = msg.getNoteNumber(),
+                    .noteNumber = note,
                     .midiChannel = msg.getChannel(),
                     .noteOff = true
                 });
+            } else if (msg.isPitchWheel()) {
+                const float range = rt.pitchBendRangeOverride > 0 ? static_cast<float>(rt.pitchBendRangeOverride) : 2.0f;
+                const float norm = (static_cast<float>(msg.getPitchWheelValue()) - 8192.0f) / 8192.0f;
+                pitchBendSemis_ = norm * range;
+            } else if (msg.isProgramChange()) {
+                if (!rt.ignoreProgramChange) {
+                    const int bankOffset = (midiBankMsb_ * 128 + midiBankLsb_) * 128;
+                    const int target = bankOffset + msg.getProgramChangeNumber();
+                    const int total = getNumPrograms();
+                    if (total > 0 && target >= 0 && target < total) {
+                        pendingMidiProgram_.store(target, std::memory_order_release);
+                        midiCc.clearPerformance();
+                    }
+                }
             } else if (msg.isController()) {
+                const int ccNum = msg.getControllerNumber();
+                const int ccVal = msg.getControllerValue();
+                if (ccNum == 121) {
+                    midiCc.clearPerformance();
+                    pitchBendSemis_ = 0.0f;
+                } else if (ccNum == 120) {
+                    pitchBendSemis_ = 0.0f;
+                } else if (!midiCc.hasMapping(ccNum)) {
+                    if (ccNum == 0) midiBankMsb_ = ccVal;
+                    else if (ccNum == 32) midiBankLsb_ = ccVal;
+                    else if (ccNum == 64) {
+                        sustainChanged = true;
+                        sustainValue = rt.sustainInverted ? (ccVal < 64) : (ccVal >= 64);
+                    }
+                }
                 appendCcEvent({
                     .sampleOffset = offset,
-                    .controller = msg.getControllerNumber(),
-                    .value = msg.getControllerValue()
+                    .controller = ccNum,
+                    .value = ccVal
                 });
                 // Hosts send CC 120 and up on stop, so Learn skips them.
-                if (msg.getControllerNumber() < 120) {
-                    displayLastController.store(msg.getControllerNumber());
+                if (ccNum < 120) {
+                    displayLastController.store(ccNum);
                     displayControllerCount.fetch_add(1);
                 }
             }
@@ -262,7 +348,9 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
             layerOutputs.reverbRight = reverbOutput.getWritePointer(1, start);
         }
         float* channelPointers[2] = { mainOutput.getWritePointer(0, start), mainOutput.getWritePointer(1, start) };
-        const auto settings = openhatter::params::readSettings(parameters, &midiCc);
+        auto settings = openhatter::params::readSettings(parameters, &midiCc);
+        settings.synth.pitchBendSemitones = pitchBendSemis_;
+        if (sustainChanged) engine_.setSustain(sustainValue, settings);
         engine_.process(settings, position,
                         std::span<const openhatter::core::MidiTrigger>(midiTriggers_.data(), triggerCount),
                         channelPointers, 2, length,
@@ -270,6 +358,12 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                         &layerOutputs);
         blockPeak = std::max(blockPeak, engine_.currentPeak());
     });
+    if (wrapperType == wrapperType_Standalone) {
+        auto& bridge = suite::StandaloneAudioBridge::instance();
+        bridge.mixMetronomeIfEnabled(mainOutput.getWritePointer(0), mainOutput.getWritePointer(1), numSamples, sampleRate_);
+        const float* chans[2] = { mainOutput.getReadPointer(0), mainOutput.getReadPointer(1) };
+        bridge.tapAudioBlock(chans, 2, numSamples);
+    }
 
     // The meter reads with exchange, so keep the loudest block since its last read.
     float shownPeak = displayPeak.load();
@@ -340,6 +434,8 @@ void OpenHatterProcessor::setCurrentProgram(int index) {
         settingProgram_.store(false);
         setLoadedPreset({});
         parameterUndo_->endChange();
+        lastLoadedState_ = currentPresetTree();
+        patchManager_.recordRecent("factory:" + juce::String(index));
         updateHostDisplay(ChangeDetails().withProgramChanged(true).withNonParameterStateChanged(true));
         lastSession_.markDirty();
     }
@@ -365,6 +461,14 @@ void OpenHatterProcessor::getStateInformation(juce::MemoryBlock& destData) {
     state.setProperty("ab_a", ab_.slot(0).toBase64Encoding(), nullptr);
     state.setProperty("ab_b", ab_.slot(1).toBase64Encoding(), nullptr);
     midiCc.writeState(state);
+    if (auto extXml = extendedSettings_.toXml()) {
+        auto extTree = juce::ValueTree::fromXml(*extXml);
+        if (extTree.isValid()) {
+            if (auto prev = state.getChildWithName("OpenAMExtendedSettings"); prev.isValid())
+                state.removeChild(prev, nullptr);
+            state.appendChild(extTree, nullptr);
+        }
+    }
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
 }
@@ -628,7 +732,18 @@ void OpenHatterProcessor::applyBinaryState(const void* data, int sizeInBytes, bo
         && wavBlock.fromBase64Encoding(state.getProperty("locked_wav").toString());
     stripSlotExtras(state);
     state.removeProperty("locked_wav", nullptr);
-    if (loadSessionExtras) midiCc.restoreState(state);
+    if (loadSessionExtras) {
+        midiCc.restoreState(state);
+        if (auto extTree = state.getChildWithName("OpenAMExtendedSettings"); extTree.isValid()) {
+            if (auto extXml = extTree.createXml()) {
+                suite::ExtendedSettings restored;
+                restored.fromXml(extXml.get());
+                extendedSettings_ = restored;
+                rtSettings_.publish(extendedSettings_.rt);
+            }
+        }
+    }
+    state.removeChild(state.getChildWithName("OpenAMExtendedSettings"), nullptr);
     state.removeChild(state.getChildWithName("MidiCcMappings"), nullptr);
 
     restoring_ = true;
@@ -746,6 +861,276 @@ std::vector<uint8_t> OpenHatterProcessor::copyHostLockedWav() const {
     if (parameters.getRawParameterValue(openhatter::params::kLockIn)->load() > 0.5f)
         return copyLockedWav();
     return {};
+}
+
+void OpenHatterProcessor::refreshPatchBanks() {
+    std::vector<suite::BankRecord> banks;
+    suite::BankRecord factory;
+    factory.id = "factory";
+    factory.name = "Factory Bank";
+    factory.kind = suite::BankKind::Factory;
+    factory.readOnly = true;
+    factory.originalIndex = 0;
+
+    const auto& presetList = openhatter::presets::factoryPresets();
+    factory.patches.reserve(presetList.size());
+    for (size_t i = 0; i < presetList.size(); ++i) {
+        const juce::String fullName(presetList[i].name);
+        const auto family = fullName.upToFirstOccurrenceOf(" / ", false, false);
+        suite::PatchRecord rec;
+        rec.uri = "factory:" + juce::String(static_cast<int>(i));
+        rec.bankId = "factory";
+        rec.bankIndex = 0;
+        rec.slotIndex = static_cast<int>(i);
+        rec.name = fullName;
+        rec.nativeCategory = family.isNotEmpty() ? family : "Hi-Hat";
+        rec.stdCategory = "Percussion/Drum";
+        rec.readOnly = true;
+        rec.contentHash = suite::fnv1a64(fullName.toRawUTF8(), static_cast<size_t>(fullName.getNumBytesAsUTF8()));
+        factory.patches.push_back(std::move(rec));
+    }
+    banks.push_back(std::move(factory));
+
+    auto scanUserBank = [&](const juce::String& bankId, const juce::String& bankName, const juce::File& folder, int idx) {
+        suite::BankRecord bank;
+        bank.id = bankId;
+        bank.name = bankName;
+        bank.kind = suite::BankKind::User;
+        bank.readOnly = false;
+        bank.originalIndex = idx;
+        bank.folderPath = folder;
+        if (folder.isDirectory()) {
+            auto files = folder.findChildFiles(juce::File::findFiles, false, "*.xml;*.ohtpreset;*.fxp");
+            files.sort();
+            int slot = 0;
+            for (const auto& f : files) {
+                if (f.getFileName().equalsIgnoreCase("favorites.xml")) continue;
+                suite::PatchRecord rec;
+                rec.uri = bankId + "::" + f.getFileNameWithoutExtension();
+                rec.bankId = bankId;
+                rec.bankIndex = idx;
+                rec.slotIndex = slot++;
+                rec.name = f.getFileNameWithoutExtension();
+                rec.nativeCategory = bankName;
+                rec.stdCategory = "Percussion/Drum";
+                rec.readOnly = false;
+                rec.sourceFile = f;
+                juce::MemoryBlock bytes;
+                if (f.loadFileAsData(bytes) && bytes.getSize() > 0)
+                    rec.contentHash = suite::fnv1a64(bytes.getData(), bytes.getSize());
+                bank.patches.push_back(std::move(rec));
+            }
+        }
+        banks.push_back(std::move(bank));
+    };
+
+    scanUserBank("user_default", "User Presets", suite::PresetLibrary::defaultDirectory("openHatter"), 1);
+    if (userBanksRoot_.isDirectory()) {
+        int idx = 2;
+        for (const auto& sub : userBanksRoot_.findChildFiles(juce::File::findDirectories, false))
+            scanUserBank("user_" + sub.getFileName(), sub.getFileName(), sub, idx++);
+    }
+    patchManager_.setBanks(std::move(banks));
+}
+
+bool OpenHatterProcessor::loadPatchRecord(const suite::PatchRecord& rec) {
+    if (rec.bankId == "factory") {
+        if (rec.slotIndex < 0 || rec.slotIndex >= getNumPrograms()) return false;
+        setCurrentProgram(rec.slotIndex);
+        return true;
+    }
+    if (!rec.sourceFile.existsAsFile()) return false;
+    const bool ok = importPatchFile(rec.sourceFile);
+    if (ok) patchManager_.recordRecent(rec.uri);
+    return ok;
+}
+
+bool OpenHatterProcessor::saveCurrentPatchToUserBank(const juce::String& name, const juce::String& bankId) {
+    const auto clean = name.trim().replaceCharacters("/\\:*?\"<>|", "_________");
+    if (clean.isEmpty()) return false;
+    juce::File folder = suite::PresetLibrary::defaultDirectory("openHatter");
+    for (const auto& b : patchManager_.banks()) {
+        if (!b.readOnly && b.id == bankId && b.folderPath != juce::File()) {
+            folder = b.folderPath;
+            break;
+        }
+    }
+    if (!folder.createDirectory()) return false;
+    auto xml = currentPresetTree().createXml();
+    if (xml == nullptr) return false;
+    if (!xml->writeTo(folder.getChildFile(clean + ".xml"))) return false;
+    setLoadedPreset(clean);
+    lastLoadedState_ = currentPresetTree();
+    refreshPatchBanks();
+    return true;
+}
+
+void OpenHatterProcessor::revertToSavedPatch() {
+    if (lastLoadedState_.isValid()) {
+        loadUserPreset(lastLoadedState_, activeUserPreset());
+        return;
+    }
+    const int idx = getCurrentProgram();
+    if (idx >= 0 && idx < getNumPrograms())
+        setCurrentProgram(idx);
+}
+
+void OpenHatterProcessor::initDefaultPatch() {
+    parameterUndo_->beginChange();
+    const auto locks = paramLockSnapshot();
+    for (auto* p : getParameters()) {
+        auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p);
+        if (ranged == nullptr) continue;
+        if (locks.contains(ranged->paramID)) continue;
+        if (ranged->paramID == openhatter::params::kPreset || ranged->paramID == openhatter::params::kPresetBank
+            || ranged->paramID == openhatter::params::kLockIn) continue;
+        ranged->setValueNotifyingHost(ranged->getDefaultValue());
+    }
+    setLoadedPreset("Init Hat");
+    parameterUndo_->endChange();
+    lastLoadedState_ = currentPresetTree();
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    lastSession_.markDirty();
+}
+
+void OpenHatterProcessor::mutateCurrentPatch(float amount) {
+    parameterUndo_->beginChange();
+    suite::PatchBankManager::mutateApvtsParameters(
+        parameters,
+        amount,
+        [this](const juce::String& id) { return isParamLocked(id); },
+        [](const juce::String& id) {
+            return id == openhatter::params::kOutputGain
+                || id == openhatter::params::kLimiterEnabled
+                || id == openhatter::params::kLimiterCeiling
+                || id == openhatter::params::kPreset
+                || id == openhatter::params::kPresetBank
+                || id == openhatter::params::kLockIn;
+        },
+        static_cast<uint32_t>(juce::Time::getHighResolutionTicks()));
+    presetEdited_.store(true);
+    parameterUndo_->endChange();
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    lastSession_.markDirty();
+}
+
+void OpenHatterProcessor::copyPatchToClipboard() {
+    clipboardState_ = currentPresetTree();
+}
+
+bool OpenHatterProcessor::pastePatchFromClipboard() {
+    if (!clipboardState_.isValid()) return false;
+    loadUserPreset(clipboardState_, activeUserPreset());
+    presetEdited_.store(true);
+    return true;
+}
+
+bool OpenHatterProcessor::importPatchFile(const juce::File& file) {
+    if (!file.existsAsFile()) return false;
+    const auto ext = file.getFileExtension().toLowerCase();
+    if (ext == ".zip") {
+        const auto dest = userBanksRoot_.getChildFile(file.getFileNameWithoutExtension());
+        std::vector<juce::File> extracted;
+        if (!suite::PatchBankManager::extractZipToFolder(file, dest, extracted)) return false;
+        refreshPatchBanks();
+        return true;
+    }
+    if (ext == ".fxp") {
+        juce::MemoryBlock chunk;
+        juce::String patchName;
+        if (!suite::PatchBankManager::readFxpChunk(file, patchName, chunk)) return false;
+        std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(chunk.getData(), static_cast<int>(chunk.getSize())));
+        if (xml == nullptr) xml = juce::XmlDocument::parse(chunk.toString());
+        if (xml == nullptr) return false;
+        const auto tree = juce::ValueTree::fromXml(*xml);
+        if (!tree.isValid()) return false;
+        loadUserPreset(tree, patchName.isNotEmpty() ? patchName : file.getFileNameWithoutExtension());
+        lastLoadedState_ = currentPresetTree();
+        return true;
+    }
+    auto xml = juce::XmlDocument::parse(file);
+    if (xml == nullptr) {
+        juce::MemoryBlock bytes;
+        if (file.loadFileAsData(bytes) && bytes.getSize() > 0)
+            xml = getXmlFromBinary(bytes.getData(), static_cast<int>(bytes.getSize()));
+    }
+    if (xml == nullptr) return false;
+    const auto tree = juce::ValueTree::fromXml(*xml);
+    if (!tree.isValid()) return false;
+    loadUserPreset(tree, file.getFileNameWithoutExtension());
+    lastLoadedState_ = currentPresetTree();
+    return true;
+}
+
+bool OpenHatterProcessor::exportPatchPackZip(const juce::File& destZip) {
+    std::vector<juce::File> files;
+    for (const auto& b : patchManager_.banks()) {
+        if (b.readOnly) continue;
+        for (const auto& p : b.patches)
+            if (p.sourceFile.existsAsFile()) files.push_back(p.sourceFile);
+    }
+    if (patchManager_.databaseFile().existsAsFile())
+        files.push_back(patchManager_.databaseFile());
+    if (files.empty()) {
+        const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                             .getChildFile("openHatter-export-" + juce::String(juce::Time::currentTimeMillis()) + ".fxp");
+        juce::MemoryBlock bin;
+        if (auto xml = currentPresetTree().createXml())
+            copyXmlToBinary(*xml, bin);
+        suite::PatchBankManager::writeFxpChunk(tmp, 0x4F686174u /* Ohat */, presetDisplayName(), bin);
+        files.push_back(tmp);
+        const bool ok = suite::PatchBankManager::exportFilesToZip(destZip, files);
+        tmp.deleteFile();
+        return ok;
+    }
+    return suite::PatchBankManager::exportFilesToZip(destZip, files);
+}
+
+bool OpenHatterProcessor::createUserPatchBank(const juce::String& name) {
+    const auto clean = name.trim().replaceCharacters("/\\:*?\"<>|", "_________");
+    if (clean.isEmpty()) return false;
+    if (!userBanksRoot_.createDirectory()) return false;
+    if (!userBanksRoot_.getChildFile(clean).createDirectory()) return false;
+    refreshPatchBanks();
+    return true;
+}
+
+bool OpenHatterProcessor::renameUserPatchBank(const juce::String& bankId, const juce::String& newName) {
+    const auto clean = newName.trim().replaceCharacters("/\\:*?\"<>|", "_________");
+    if (clean.isEmpty() || bankId == "factory" || bankId == "user_default") return false;
+    for (const auto& b : patchManager_.banks()) {
+        if (b.id != bankId || b.readOnly || !b.folderPath.isDirectory()) continue;
+        const auto target = b.folderPath.getSiblingFile(clean);
+        if (target.exists()) return false;
+        if (!b.folderPath.moveFileTo(target)) return false;
+        refreshPatchBanks();
+        return true;
+    }
+    return false;
+}
+
+bool OpenHatterProcessor::duplicateUserPatchBank(const juce::String& bankId) {
+    if (bankId == "factory") return false;
+    for (const auto& b : patchManager_.banks()) {
+        if (b.id != bankId || !b.folderPath.isDirectory()) continue;
+        if (!userBanksRoot_.createDirectory()) return false;
+        const auto target = userBanksRoot_.getNonexistentChildFile(b.name + " Copy", "");
+        if (!b.folderPath.copyDirectoryTo(target)) return false;
+        refreshPatchBanks();
+        return true;
+    }
+    return false;
+}
+
+bool OpenHatterProcessor::deleteUserPatchBank(const juce::String& bankId) {
+    if (bankId == "factory" || bankId == "user_default") return false;
+    for (const auto& b : patchManager_.banks()) {
+        if (b.id != bankId || b.readOnly || !b.folderPath.isDirectory()) continue;
+        if (!b.folderPath.deleteRecursively()) return false;
+        refreshPatchBanks();
+        return true;
+    }
+    return false;
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {

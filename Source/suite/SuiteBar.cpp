@@ -11,6 +11,9 @@ SuiteBar::SuiteBar(std::function<juce::File()> makeWavFile)
     aToB_.getProperties().set("midiActionId", "copyA");
     bToA_.getProperties().set("midiActionId", "copyB");
     presets_.getProperties().set("midiActionId", "presets");
+    panic_.getProperties().set("midiActionId", "panic");
+    library_.getProperties().set("midiActionId", "library");
+    settings_.getProperties().set("midiActionId", "settings");
     drag_.getProperties().set("midiActionId", "export");
     undo_.setTooltip("Undo the last sound change.");
     redo_.setTooltip("Redo the last undone sound change.");
@@ -19,6 +22,9 @@ SuiteBar::SuiteBar(std::function<juce::File()> makeWavFile)
     aToB_.setTooltip("Copy slot A onto slot B.");
     bToA_.setTooltip("Copy slot B onto slot A.");
     presets_.setTooltip("Browse factory and user presets, search, and star favorites.");
+    panic_.setTooltip("All Sound Off / MIDI Panic.");
+    library_.setTooltip("Open multi-bank patch library, tags, playlists, and import/export.");
+    settings_.setTooltip("Open Extended Settings (Audio, MIDI, Tuning, Interface).");
     undo_.setTitle("Undo");
     redo_.setTitle("Redo");
     a_.setTitle("Slot A");
@@ -26,6 +32,9 @@ SuiteBar::SuiteBar(std::function<juce::File()> makeWavFile)
     aToB_.setTitle("Copy A to B");
     bToA_.setTitle("Copy B to A");
     presets_.setTitle("Presets");
+    panic_.setTitle("MIDI Panic");
+    library_.setTitle("Patch Library");
+    settings_.setTitle("Extended Settings");
     drag_.setTitle("Drag WAV");
     drag_.setTooltip("Drag the locked hit, or a fresh render, out as a WAV file.");
     undo_.onClick = [this] { if (onUndo) onUndo(); };
@@ -35,7 +44,11 @@ SuiteBar::SuiteBar(std::function<juce::File()> makeWavFile)
     aToB_.onClick = [this] { if (onCopyAToB) onCopyAToB(); };
     bToA_.onClick = [this] { if (onCopyBToA) onCopyBToA(); };
     presets_.onClick = [this] { if (onPresets) onPresets(); };
-    for (auto* button : { &undo_, &redo_, &a_, &b_, &aToB_, &bToA_, &presets_, static_cast<MidiCcPopupGuard<juce::TextButton>*>(&drag_) })
+    panic_.onClick = [this] { if (onPanic) onPanic(); };
+    library_.onClick = [this] { if (onLibrary) onLibrary(); };
+    settings_.onClick = [this] { if (onSettings) onSettings(); };
+    for (auto* button : { &undo_, &redo_, &a_, &b_, &aToB_, &bToA_, &panic_, &settings_, &library_, &presets_,
+                          static_cast<MidiCcPopupGuard<juce::TextButton>*>(&drag_) })
         addAndMakeVisible(*button);
     setAbSlotB(false);
     setUndoEnabled(false, false);
@@ -61,15 +74,16 @@ void SuiteBar::resized() {
         component.setBounds(area.removeFromLeft(std::min(width, area.getWidth())).reduced(0, 1));
         area.removeFromLeft(4);
     };
-    takeLeft(undo_, 72);
-    takeLeft(redo_, 72);
-    area.removeFromLeft(4);
-    takeLeft(a_, 44);
-    takeLeft(b_, 44);
-    takeLeft(aToB_, 78);
-    takeLeft(bToA_, 78);
-    area.removeFromLeft(4);
-    takeLeft(presets_, 96);
+    takeLeft(undo_, 58);
+    takeLeft(redo_, 58);
+    takeLeft(a_, 40);
+    takeLeft(b_, 40);
+    takeLeft(aToB_, 66);
+    takeLeft(bToA_, 66);
+    takeLeft(panic_, 58);
+    takeLeft(settings_, 58);
+    takeLeft(library_, 68);
+    takeLeft(presets_, 74);
     if (area.getWidth() > 40)
         drag_.setBounds(area.reduced(0, 1));
 }

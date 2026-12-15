@@ -77,6 +77,7 @@ struct HatSynthSettings {
     float chickLevel = 0.45f;     // 0..1
     float chickFreqHz = 6800.0f;  // 1000..14000 Hz
     float keyTracking = 1.0f;     // 0..1 fractional MIDI pitch tracking across metallic & body modes
+    float pitchBendSemitones = 0.0f; // Live MIDI pitch wheel offset in semitones
 
     // Shimmer Reverb & Choke Gate Tail
     float reverbSize = 0.55f;     // 0.1..1.0

@@ -17,6 +17,17 @@
 // MIDI changes the runtime value. The host parameter retains its value and automation.
 class MidiCcMapping {
 public:
+    struct MappingInfo {
+        juce::String paramId;
+        juce::String paramName;
+        int cc = -1;
+        float minNorm = 0.0f;
+        float maxNorm = 1.0f;
+        bool invert = false;
+        float curve = 0.0f;
+        bool locked = false;
+    };
+
     explicit MidiCcMapping(juce::AudioProcessorValueTreeState& state) : processor_(state.processor) {
         for (auto* parameter : state.processor.getParameters()) {
             auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter);
@@ -28,13 +39,14 @@ public:
             byRaw_.emplace(raw, entry.get());
             entries_.push_back(std::move(entry));
         }
-        for (const auto& [id, title] : std::array<std::pair<const char*, const char*>, 20>{{
+        for (const auto& [id, title] : std::array<std::pair<const char*, const char*>, 23>{{
             {"preview", "Preview hat"}, {"previous", "Previous preset"}, {"next", "Next preset"},
             {"undo", "Undo"}, {"redo", "Redo"}, {"slotA", "Slot A"}, {"slotB", "Slot B"},
             {"copyA", "Copy A to B"}, {"copyB", "Copy B to A"}, {"presets", "Preset browser"},
             {"favorites", "Favorites"}, {"save", "Save preset"}, {"rename", "Rename preset"}, {"delete", "Delete preset"},
             {"export", "Export WAV"}, {"pageHat", "Hat page"}, {"pageLayers", "Layers page"},
-            {"pagePattern", "Pattern page"}, {"pageEffects", "Effects page"}, {"advanced", "Advanced controls"}
+            {"pagePattern", "Pattern page"}, {"pageEffects", "Effects page"}, {"advanced", "Advanced controls"},
+            {"panic", "MIDI Panic"}, {"library", "Patch Library"}, {"settings", "Extended Settings"}
         }}) {
             auto action = std::make_unique<Action>();
             action->id = id;
@@ -156,6 +168,36 @@ public:
     void clearPerformance() noexcept {
         for (const auto& entry : entries_)
             entry->clearOverride();
+    }
+
+    std::vector<MappingInfo> allMappings(bool assignedOnly = false) const {
+        std::vector<MappingInfo> out;
+        out.reserve(entries_.size());
+        for (const auto& e : entries_) {
+            const int cc = e->binding.load().cc;
+            if (assignedOnly && cc < 0) continue;
+            out.push_back({ e->parameter.paramID, e->parameter.getName(96), cc, 0.0f, 1.0f, false, 0.0f, false });
+        }
+        return out;
+    }
+
+    bool saveProfile(const juce::File& file) const {
+        juce::ValueTree root("OpenAMCcProfile");
+        writeState(root);
+        auto xml = root.createXml();
+        if (xml == nullptr) return false;
+        file.getParentDirectory().createDirectory();
+        return xml->writeTo(file);
+    }
+
+    bool loadProfile(const juce::File& file) {
+        auto xml = juce::XmlDocument::parse(file);
+        if (xml == nullptr) return false;
+        const auto tree = juce::ValueTree::fromXml(*xml);
+        if (!tree.isValid()) return false;
+        restoreState(tree);
+        processor_.updateHostDisplay(juce::AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+        return true;
     }
 
     void writeState(juce::ValueTree& state) const {
