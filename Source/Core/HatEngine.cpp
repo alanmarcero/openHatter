@@ -234,6 +234,55 @@ void HatEngine::reset() noexcept {
     currentHatProgress_ = 1.0f;
     ccVolume_ = 1.0f;
     ccBrightness_ = 1.0f;
+    sustainDown_ = false;
+    sustainedNoteOffPending_ = false;
+}
+
+void HatEngine::panic() noexcept {
+    synth_.reset();
+    distL_.reset();
+    distR_.reset();
+    eq_.reset();
+    compressor_.reset();
+    limiter_.reset();
+    std::fill(echoBufferL_.begin(), echoBufferL_.end(), 0.0f);
+    std::fill(echoBufferR_.begin(), echoBufferR_.end(), 0.0f);
+    echoWriteIndex_ = 0;
+    echoHpL_ = echoHpR_ = echoLpL_ = echoLpR_ = 0.0f;
+    echoAdaaL_.reset();
+    echoAdaaR_.reset();
+    reversePlayHead_ = -1;
+    reverseDuration_ = 0;
+    isReversing_ = false;
+    rollActive_ = false;
+    rollFullAdsrActive_ = false;
+    sustainDown_ = false;
+    sustainedNoteOffPending_ = false;
+    currentPeak_ = 0.0f;
+    currentHatProgress_ = 1.0f;
+}
+
+void HatEngine::allNotesOff(const EngineSettings& settings) noexcept {
+    rollActive_ = false;
+    rollFullAdsrActive_ = false;
+    sustainDown_ = false;
+    sustainedNoteOffPending_ = false;
+    if (settings.synth.fullAdsrEnabled) {
+        if (sustainedNoteOffPending_)
+            synth_.noteOff(sustainedNoteNumber_, sustainedNoteChannel_, settings.synth);
+        else
+            synth_.choke();
+    } else {
+        synth_.choke();
+    }
+}
+
+void HatEngine::setSustain(bool down, const EngineSettings& settings) noexcept {
+    sustainDown_ = down;
+    if (!down && sustainedNoteOffPending_) {
+        sustainedNoteOffPending_ = false;
+        synth_.noteOff(sustainedNoteNumber_, sustainedNoteChannel_, settings.synth);
+    }
 }
 
 void HatEngine::lockCurrentHat(const EngineSettings& settings) {
@@ -376,21 +425,27 @@ void HatEngine::process(
                 ccVolume_ = static_cast<float>(cc.value) / 127.0f;
             } else if (cc.controller == 74 && settings.useLegacyCcBrightness) {
                 ccBrightness_ = static_cast<float>(cc.value) / 127.0f;
-            } else if (cc.controller == 120 || cc.controller == 123) {
-                synth_.reset();
-                rollActive_ = false;
-                reversePlayHead_ = -1;
-                isReversing_ = false;
+            } else if (cc.controller == 120) {
+                panic();
+            } else if (cc.controller == 123) {
+                allNotesOff(settings);
             } else if (cc.controller == 121) {
                 ccVolume_ = 1.0f;
                 ccBrightness_ = 1.0f;
+                setSustain(false, settings);
             }
         }
 
         while (triggerIdx < static_cast<int>(midiTriggers.size()) && midiTriggers[triggerIdx].sampleOffset <= sample) {
             const auto& trig = midiTriggers[triggerIdx++];
             if (trig.noteOff) {
-                synth_.noteOff(trig.noteNumber, trig.midiChannel, settings.synth);
+                if (sustainDown_ && settings.synth.fullAdsrEnabled) {
+                    sustainedNoteOffPending_ = true;
+                    sustainedNoteNumber_ = trig.noteNumber;
+                    sustainedNoteChannel_ = trig.midiChannel;
+                } else {
+                    synth_.noteOff(trig.noteNumber, trig.midiChannel, settings.synth);
+                }
                 if (rollFullAdsrActive_ && trig.noteNumber == rollNoteNumber_
                     && trig.midiChannel == rollMidiChannel_)
                     rollActive_ = false;

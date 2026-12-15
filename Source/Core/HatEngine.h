@@ -95,6 +95,9 @@ public:
 
     void prepare(double sampleRate);
     void reset() noexcept;
+    void panic() noexcept;
+    void allNotesOff(const EngineSettings& settings) noexcept;
+    void setSustain(bool down, const EngineSettings& settings) noexcept;
 
     void process(
         const EngineSettings& settings,
@@ -178,6 +181,10 @@ private:
     // Performance CCs
     float ccVolume_ = 1.0f;
     float ccBrightness_ = 1.0f;
+    bool sustainDown_ = false;
+    bool sustainedNoteOffPending_ = false;
+    int sustainedNoteNumber_ = 66;
+    int sustainedNoteChannel_ = 1;
 
     // Metrics for GUI animation
     float currentPeak_ = 0.0f;

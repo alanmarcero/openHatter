@@ -1,20 +1,27 @@
 #pragma once
 
 #include "EdmLookAndFeel.h"
+#include "ExtendedSettingsDialog.h"
 #include "Panels.h"
+#include "PatchBrowserComponent.h"
 #include "PluginProcessor.h"
 #include "PresetBrowser.h"
 #include "PresetLibrary.h"
 #include "SuiteBar.h"
+#include "SuiteToolbar.h"
 #include <memory>
 
-class OpenHatterEditor : public juce::AudioProcessorEditor, private juce::Timer {
+class OpenHatterEditor : public juce::AudioProcessorEditor,
+                         public juce::FileDragAndDropTarget,
+                         private juce::Timer {
 public:
     explicit OpenHatterEditor(OpenHatterProcessor& processorToEdit);
     ~OpenHatterEditor() override;
     void paint(juce::Graphics& g) override;
     void resized() override;
     bool keyPressed(const juce::KeyPress& key) override;
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
     bool performMidiAction(const juce::String& id);
     [[nodiscard]] bool canLockParameterInUi(const juce::String& paramId) const;
     [[nodiscard]] juce::PopupMenu buildLockMenuForParam(const juce::String& paramId);
@@ -38,6 +45,9 @@ private:
     void stepPreset(int delta);
     void refreshHistoryButtons();
     void showPresetBrowser(bool show);
+    void updateHoverInfo();
+    void togglePatchLibrary();
+    void toggleExtendedSettings();
 
     OpenHatterProcessor& processor_;
     openhatter::ui::EdmLookAndFeel lookAndFeel_;
@@ -50,6 +60,10 @@ private:
     MidiCcPopupGuard<juce::TextButton> hatTab_{ "Hat" }, layersTab_{ "Layers" }, patternTab_{ "Pattern" }, effectsTab_{ "Effects" };
     MidiCcPopupGuard<juce::TextButton> detailBtn_{ "Advanced controls" };
     suite::SuiteBar suiteBar_;
+    suite::HoverInfoBar hoverInfoBar_;
+    std::unique_ptr<suite::PatchBrowserComponent> patchBrowser_;
+    std::unique_ptr<suite::ExtendedSettingsDialog> settingsDialog_;
+    std::unique_ptr<juce::FileChooser> fileChooser_;
     MidiCcPopupGuard<juce::TextButton> lockBtn_{ "Lock in" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lockAttachment_;
     openhatter::ui::MidiMonitorPanel midiPanel_;

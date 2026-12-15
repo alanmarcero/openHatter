@@ -428,8 +428,11 @@ void HatSynth::reset() noexcept {
 
 float HatSynth::trackedPitchRatio(const HatSynthSettings& settings) const noexcept {
     const float track = std::clamp(settings.keyTracking, 0.0f, 1.0f);
-    if (track <= 0.0001f) return 1.0f;
-    return std::clamp(std::pow(midiPitchRatio_, track), 0.25f, 4.0f);
+    const float keyRatio = track <= 0.0001f ? 1.0f : std::pow(midiPitchRatio_, track);
+    const float bendRatio = std::abs(settings.pitchBendSemitones) > 1.0e-4f
+        ? std::exp2(std::clamp(settings.pitchBendSemitones, -48.0f, 48.0f) / 12.0f)
+        : 1.0f;
+    return std::clamp(keyRatio * bendRatio, 0.25f, 4.0f);
 }
 
 void HatSynth::trigger(const HatSynthSettings& settings, float velocity) noexcept {

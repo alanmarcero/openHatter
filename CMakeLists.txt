@@ -14,6 +14,7 @@ option(OH_BUILD_PLUGIN "Build the plugin" ON)
 option(OH_BUILD_TESTS "Build the unit tests" ON)
 
 include(FetchContent)
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/OpenAMSuite.cmake)
 
 add_library(openhatter_core STATIC
     Source/Core/HatSynth.cpp
@@ -46,7 +47,7 @@ if(OH_BUILD_PLUGIN)
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT FALSE
         IS_MIDI_EFFECT FALSE
-        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        EDITOR_WANTS_KEYBOARD_FOCUS FALSE
         COPY_PLUGIN_AFTER_BUILD FALSE)
 
     target_sources(OpenHatter PRIVATE
@@ -85,6 +86,11 @@ if(OH_BUILD_PLUGIN)
             juce::juce_recommended_config_flags
             juce::juce_recommended_lto_flags
             juce::juce_recommended_warning_flags)
+
+    openam_configure_audio_drivers(OpenHatter)
+    openam_attach_low_latency_standalone(OpenHatter "${CMAKE_CURRENT_SOURCE_DIR}/Source/suite/LowLatencyStandaloneApp.cpp")
+    openam_add_clap_target(OpenHatter "com.alanmarcero.openhatter" instrument drum synthesizer)
+    openam_sign_macos_bundles(OpenHatter)
 endif()
 
 if(OH_BUILD_TESTS)

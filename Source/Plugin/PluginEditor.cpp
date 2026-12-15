@@ -189,7 +189,7 @@ OpenHatterEditor::OpenHatterEditor(OpenHatterProcessor& processorToEdit)
       contextMouseListener_(processorToEdit, content_),
       tooltipWindow_(this, 500) {
     setLookAndFeel(&lookAndFeel_);
-    setWantsKeyboardFocus(true);
+    setWantsKeyboardFocus(processor_.extendedSettings().qwertyCaptureEnabled);
     content_.setBounds(0, 0, OpenHatterProcessor::kEditorWidth, OpenHatterProcessor::kEditorHeight);
     addAndMakeVisible(content_);
     std::vector<juce::String> factoryNames;
@@ -254,6 +254,9 @@ OpenHatterEditor::OpenHatterEditor(OpenHatterProcessor& processorToEdit)
     suiteBar_.onCopyAToB = [this] { presetBrowser_.disarm(); processor_.copyAbSlot(0, 1); refreshHistoryButtons(); };
     suiteBar_.onCopyBToA = [this] { presetBrowser_.disarm(); processor_.copyAbSlot(1, 0); refreshHistoryButtons(); };
     suiteBar_.onPresets = [this] { showPresetBrowser(!presetBrowser_.isVisible()); };
+    suiteBar_.onPanic = [this] { processor_.triggerPanic(); };
+    suiteBar_.onLibrary = [this] { togglePatchLibrary(); };
+    suiteBar_.onSettings = [this] { toggleExtendedSettings(); };
     lockBtn_.setClickingTogglesState(true);
     lockBtn_.getProperties().set("lockParamId", openhatter::params::kLockIn);
     presetBox_.getProperties().set("lockParamId", openhatter::params::kPreset);
@@ -301,6 +304,19 @@ OpenHatterEditor::OpenHatterEditor(OpenHatterProcessor& processorToEdit)
              &midiPanel_, &synthPanel_, &outputPanel_, &envelopePanel_, &performancePanel_, &effectsPanel_ })
         content_.addAndMakeVisible(child);
     content_.addChildComponent(presetBrowser_);
+    suite::ToolbarTheme barTheme;
+    barTheme.bg = theme::kPanel;
+    barTheme.surface = theme::kBackground;
+    barTheme.border = theme::kPanelEdge;
+    barTheme.ink = theme::kText;
+    barTheme.muted = theme::kTextDim;
+    barTheme.accent = theme::kAccentAqua;
+    barTheme.ok = theme::kAccentAqua;
+    barTheme.warn = theme::kAccentBrass;
+    hoverInfoBar_.setTheme(barTheme);
+    hoverInfoBar_.setComponentID("hoverInfoBar");
+    hoverInfoBar_.setVisible(processor_.extendedSettings().hoverBarEnabled);
+    content_.addAndMakeVisible(hoverInfoBar_);
     content_.addMouseListener(&contextMouseListener_, true);
     const auto bindEdits = [&](auto&& self, juce::Component& parent) -> void {
         for (auto* child : parent.getChildren()) {
@@ -409,6 +425,10 @@ void OpenHatterEditor::stepPreset(int delta) {
 }
 
 void OpenHatterEditor::showPresetBrowser(bool show) {
+    if (show) {
+        if (patchBrowser_ != nullptr) patchBrowser_->setVisible(false);
+        if (settingsDialog_ != nullptr) settingsDialog_->setVisible(false);
+    }
     presetBrowser_.setVisible(show);
     suiteBar_.setPresetsOpen(show);
     if (show)
@@ -457,8 +477,10 @@ void OpenHatterEditor::timerCallback() {
     refreshMidiCcControl(lockBtn_, openhatter::params::kLockIn, processor_.parameters, processor_.midiCc);
     envelopePanel_.refreshMidiCc();
     syncPresetBox();
+    processor_.servicePendingMidiProgram();
     processor_.serviceLockIn();
     refreshHistoryButtons();
+    updateHoverInfo();
     const bool locked = processor_.midiCc.valueFor(openhatter::params::kLockIn) > 0.5f;
     const auto lockText = locked ? juce::String("Locked") : juce::String("Lock in");
     if (lockBtn_.getButtonText() != lockText)
@@ -471,8 +493,12 @@ void OpenHatterEditor::timerCallback() {
 
 bool OpenHatterEditor::keyPressed(const juce::KeyPress& key) {
     if (key == juce::KeyPress::escapeKey) {
-        if (presetBrowser_.isVisible()) {
-            showPresetBrowser(false);
+        bool closed = false;
+        if (patchBrowser_ != nullptr && patchBrowser_->isVisible()) { patchBrowser_->setVisible(false); closed = true; }
+        if (settingsDialog_ != nullptr && settingsDialog_->isVisible()) { settingsDialog_->setVisible(false); closed = true; }
+        if (presetBrowser_.isVisible()) { showPresetBrowser(false); closed = true; }
+        if (closed) {
+            layoutContent();
             return true;
         }
     }
@@ -486,6 +512,151 @@ bool OpenHatterEditor::keyPressed(const juce::KeyPress& key) {
         return true;
     }
     return juce::AudioProcessorEditor::keyPressed(key);
+}
+
+bool OpenHatterEditor::isInterestedInFileDrag(const juce::StringArray& files) {
+    for (const auto& path : files) {
+        const auto ext = juce::File(path).getFileExtension().toLowerCase();
+        if (ext == ".xml" || ext == ".ohtpreset" || ext == ".fxp" || ext == ".zip") return true;
+    }
+    return false;
+}
+
+void OpenHatterEditor::filesDropped(const juce::StringArray& files, int, int) {
+    for (const auto& path : files) {
+        if (processor_.importPatchFile(juce::File(path))) {
+            syncPresetBox();
+            if (patchBrowser_ != nullptr) patchBrowser_->reload();
+        }
+    }
+}
+
+void OpenHatterEditor::updateHoverInfo() {
+    if (!hoverInfoBar_.isVisible()) return;
+    auto* under = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
+    if (under == nullptr || !isParentOf(under)) {
+        hoverInfoBar_.clearInfo();
+        return;
+    }
+    for (auto* c = under; c != nullptr && c != this; c = c->getParentComponent()) {
+        const auto id = c->getComponentID();
+        if (auto* param = processor_.parameters.getParameter(id)) {
+            const float val = processor_.midiCc.valueFor(id);
+            const auto formatted = param->getText(param->convertTo0to1(val), 48);
+            const int cc = processor_.midiCc.assignment(id);
+            const bool locked = processor_.isParamLocked(id);
+            juce::String tip;
+            if (auto* tc = dynamic_cast<juce::SettableTooltipClient*>(c)) tip = tc->getTooltip();
+            hoverInfoBar_.setInfo(param->getName(64), formatted, cc, locked, false, tip);
+            return;
+        }
+        if (auto* tc = dynamic_cast<juce::SettableTooltipClient*>(c); tc != nullptr && tc->getTooltip().isNotEmpty()) {
+            const auto title = c->getTitle().isNotEmpty() ? c->getTitle() : c->getName();
+            hoverInfoBar_.setInfo(title, {}, -1, false, false, tc->getTooltip());
+            return;
+        }
+    }
+    hoverInfoBar_.clearInfo();
+}
+
+void OpenHatterEditor::togglePatchLibrary() {
+    if (presetBrowser_.isVisible()) showPresetBrowser(false);
+    if (settingsDialog_ != nullptr) settingsDialog_->setVisible(false);
+    if (patchBrowser_ == nullptr) {
+        suite::PatchBrowserComponent::Callbacks cb;
+        cb.onLoadPatch = [this](const suite::PatchRecord& rec) {
+            processor_.loadPatchRecord(rec);
+            syncPresetBox();
+        };
+        cb.onAutoAudition = [this] { processor_.triggerAudition(); };
+        cb.onSavePatch = [this](const juce::String& name, const juce::String& bankId) {
+            processor_.saveCurrentPatchToUserBank(name, bankId);
+            syncPresetBox();
+            if (patchBrowser_ != nullptr) patchBrowser_->reload();
+        };
+        cb.onSavePatchAs = cb.onSavePatch;
+        cb.onRevertPatch = [this] { processor_.revertToSavedPatch(); syncPresetBox(); };
+        cb.onInitPatch = [this] { processor_.initDefaultPatch(); syncPresetBox(); };
+        cb.onMutatePatch = [this](float amt) { processor_.mutateCurrentPatch(amt); syncPresetBox(); };
+        cb.onCopyPatch = [this] { processor_.copyPatchToClipboard(); };
+        cb.onPastePatch = [this] { processor_.pastePatchFromClipboard(); syncPresetBox(); };
+        cb.onImportFiles = [this] {
+            fileChooser_ = std::make_unique<juce::FileChooser>("Import openHatter Presets / Pack", juce::File(), "*.xml;*.ohtpreset;*.fxp;*.zip");
+            fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                      | juce::FileBrowserComponent::canSelectMultipleItems,
+                [this](const juce::FileChooser& fc) {
+                    for (const auto& f : fc.getResults()) processor_.importPatchFile(f);
+                    syncPresetBox();
+                    if (patchBrowser_ != nullptr) patchBrowser_->reload();
+                });
+        };
+        cb.onExportZip = [this] {
+            fileChooser_ = std::make_unique<juce::FileChooser>("Export openHatter Patch Pack (.zip)", juce::File(), "*.zip");
+            fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                [this](const juce::FileChooser& fc) {
+                    const auto dest = fc.getResult();
+                    if (dest != juce::File()) processor_.exportPatchPackZip(dest);
+                });
+        };
+        cb.onCreateUserBank = [this](const juce::String& n) {
+            processor_.createUserPatchBank(n);
+            if (patchBrowser_ != nullptr) patchBrowser_->reload();
+        };
+        cb.onRenameUserBank = [this](const juce::String& id, const juce::String& n) {
+            processor_.renameUserPatchBank(id, n);
+            if (patchBrowser_ != nullptr) patchBrowser_->reload();
+        };
+        cb.onDuplicateUserBank = [this](const juce::String& id) {
+            processor_.duplicateUserPatchBank(id);
+            if (patchBrowser_ != nullptr) patchBrowser_->reload();
+        };
+        cb.onDeleteUserBank = [this](const juce::String& id) {
+            processor_.deleteUserPatchBank(id);
+            if (patchBrowser_ != nullptr) patchBrowser_->reload();
+        };
+        cb.onClose = [this] { layoutContent(); };
+        patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(processor_.patchManager(), std::move(cb));
+        patchBrowser_->setComponentID("patchLibraryOverlay");
+        content_.addChildComponent(*patchBrowser_);
+    }
+    const bool show = !patchBrowser_->isVisible();
+    if (show) {
+        processor_.refreshPatchBanks();
+        patchBrowser_->reload();
+    }
+    patchBrowser_->setVisible(show);
+    if (show) patchBrowser_->toFront(true);
+    layoutContent();
+}
+
+void OpenHatterEditor::toggleExtendedSettings() {
+    if (presetBrowser_.isVisible()) showPresetBrowser(false);
+    if (patchBrowser_ != nullptr) patchBrowser_->setVisible(false);
+    if (settingsDialog_ == nullptr) {
+        suite::HardwareRomInfo hw;
+        hw.isHardwareEmulator = false;
+        suite::ExtendedSettingsDialog::Callbacks cb;
+        cb.onSettingsChanged = [this](const suite::ExtendedSettings& s) {
+            processor_.applyExtendedSettings(s);
+            setWantsKeyboardFocus(s.qwertyCaptureEnabled);
+            hoverInfoBar_.setVisible(s.hoverBarEnabled);
+            layoutContent();
+        };
+        cb.onSaveCcProfile = [this](const juce::File& f) { processor_.midiCc.saveProfile(f); };
+        cb.onLoadCcProfile = [this](const juce::File& f) { processor_.midiCc.loadProfile(f); };
+        cb.onSaveDefaults = [this] {
+            processor_.extendedSettings().saveDefaults("openHatter");
+        };
+        cb.onClose = [this] { layoutContent(); };
+        settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
+            processor_.extendedSettings(), &processor_.midiCc, &processor_.mtsClient(), hw, std::move(cb), "openHatter");
+        settingsDialog_->setComponentID("extendedSettingsOverlay");
+        content_.addChildComponent(*settingsDialog_);
+    }
+    const bool show = !settingsDialog_->isVisible();
+    settingsDialog_->setVisible(show);
+    if (show) settingsDialog_->toFront(true);
+    layoutContent();
 }
 
 void OpenHatterEditor::paint(juce::Graphics& g) {
@@ -539,8 +710,22 @@ void OpenHatterEditor::layoutContent() {
     patternTab_.setBounds(200, tabTop, 100, 38);
     effectsTab_.setBounds(304, tabTop, 96, 38);
     detailBtn_.setBounds(width - 190, tabTop, 168, 38);
-    auto body = content_.getLocalBounds().reduced(22, 0).withTrimmedTop(bodyTop).withTrimmedBottom(12);
+    auto body = content_.getLocalBounds().reduced(22, 0).withTrimmedTop(bodyTop);
+    if (hoverInfoBar_.isVisible()) {
+        hoverInfoBar_.setBounds(body.removeFromBottom(suite::HoverInfoBar::kBarHeight));
+        body.removeFromBottom(4);
+    } else {
+        body.removeFromBottom(12);
+    }
     presetBrowser_.setBounds(body);
+    if (patchBrowser_ != nullptr && patchBrowser_->isVisible()) {
+        patchBrowser_->setBounds(body);
+        patchBrowser_->toFront(false);
+    }
+    if (settingsDialog_ != nullptr && settingsDialog_->isVisible()) {
+        settingsDialog_->setBounds(body.reduced(8, 0));
+        settingsDialog_->toFront(false);
+    }
     synthPanel_.setBounds(body);
     performancePanel_.setBounds(body);
     effectsPanel_.setBounds(body);

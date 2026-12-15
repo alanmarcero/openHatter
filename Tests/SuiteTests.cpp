@@ -1,4 +1,6 @@
 #include "AbCompare.h"
+#include "Parameters.h"
+#include "PluginProcessor.h"
 #include "PresetBrowser.h"
 #include "PresetLibrary.h"
 #include <catch2/catch_test_macros.hpp>
@@ -160,4 +162,55 @@ TEST_CASE("Save asks before replacing a user preset and Delete asks before remov
     CHECK_FALSE(library.hasUser("Tight Hat"));
     CHECK(library.hasUser("Room Hat"));
     root.deleteRecursively();
+}
+
+TEST_CASE("openHatter CC 121 clears overrides, CC 120 panics, Program Change obeys Ignore PC, and ExtendedSettings persist", "[plugin][suite][midi]") {
+    OpenHatterProcessor processor;
+    processor.prepareToPlay(48000.0, 512);
+
+    processor.midiCc.assignCc(openhatter::params::kOutputGain, 11);
+    REQUIRE(processor.midiCc.applyCc(11, 0));
+    REQUIRE(processor.midiCc.overrideFor(openhatter::params::kOutputGain).has_value());
+
+    juce::AudioBuffer<float> audio(2, 512);
+    juce::MidiBuffer resetMidi;
+    resetMidi.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 0);
+    processor.processBlock(audio, resetMidi);
+    CHECK_FALSE(processor.midiCc.overrideFor(openhatter::params::kOutputGain).has_value());
+
+    juce::MidiBuffer hitMidi;
+    hitMidi.addEvent(juce::MidiMessage::noteOn(1, 66, 1.0f), 0);
+    processor.processBlock(audio, hitMidi);
+    REQUIRE(audio.getMagnitude(0, 512) > 0.01f);
+
+    juce::MidiBuffer panicMidi;
+    panicMidi.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+    processor.processBlock(audio, panicMidi);
+    CHECK(audio.getMagnitude(0, 512) < 1.0e-5f);
+
+    juce::MidiBuffer pcMidi;
+    pcMidi.addEvent(juce::MidiMessage::programChange(1, 5), 0);
+    processor.processBlock(audio, pcMidi);
+    processor.servicePendingMidiProgram();
+    REQUIRE(processor.getCurrentProgram() == 5);
+
+    auto ext = processor.extendedSettings();
+    ext.rt.ignoreProgramChange = true;
+    ext.rt.midiChannelFilter = 4;
+    ext.rt.pitchBendRangeOverride = 12;
+    processor.applyExtendedSettings(ext);
+
+    juce::MidiBuffer blockedPc;
+    blockedPc.addEvent(juce::MidiMessage::programChange(4, 2), 0);
+    processor.processBlock(audio, blockedPc);
+    processor.servicePendingMidiProgram();
+    CHECK(processor.getCurrentProgram() == 5);
+
+    juce::MemoryBlock state;
+    processor.getStateInformation(state);
+    OpenHatterProcessor restored;
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    CHECK(restored.extendedSettings().rt.ignoreProgramChange);
+    CHECK(restored.extendedSettings().rt.midiChannelFilter == 4);
+    CHECK(restored.extendedSettings().rt.pitchBendRangeOverride == 12);
 }

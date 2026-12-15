@@ -1,7 +1,11 @@
 #pragma once
 
+#include "../suite/ExtendedSettings.h"
 #include "../suite/LastSessionState.h"
+#include "../suite/LockFreeQueue.h"
 #include "../suite/MidiCcMapping.h"
+#include "../suite/PatchBankManager.h"
+#include "../suite/StandaloneAudioBridge.h"
 
 #include "AbCompare.h"
 #include "HatEngine.h"
@@ -55,6 +59,29 @@ public:
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     void triggerAudition() noexcept { auditionPending_.store(true); }
+    void triggerPanic() noexcept;
+    void servicePendingMidiProgram();
+
+    suite::ExtendedSettings& extendedSettings() noexcept { return extendedSettings_; }
+    const suite::ExtendedSettings& extendedSettings() const noexcept { return extendedSettings_; }
+    void applyExtendedSettings(const suite::ExtendedSettings& next);
+    suite::MtsEspClient& mtsClient() noexcept { return mtsClient_; }
+    suite::PatchBankManager& patchManager() noexcept { return patchManager_; }
+
+    void refreshPatchBanks();
+    bool loadPatchRecord(const suite::PatchRecord& rec);
+    bool saveCurrentPatchToUserBank(const juce::String& name, const juce::String& bankId = {});
+    void revertToSavedPatch();
+    void initDefaultPatch();
+    void mutateCurrentPatch(float amount);
+    void copyPatchToClipboard();
+    bool pastePatchFromClipboard();
+    bool importPatchFile(const juce::File& file);
+    bool exportPatchPackZip(const juce::File& dest);
+    bool createUserPatchBank(const juce::String& name);
+    bool renameUserPatchBank(const juce::String& bankId, const juce::String& newName);
+    bool duplicateUserPatchBank(const juce::String& bankId);
+    bool deleteUserPatchBank(const juce::String& bankId);
     [[nodiscard]] bool isHatLockedIn() const noexcept { return displayLockedIn.load(); }
     [[nodiscard]] bool isParamLocked(const juce::String& paramId) const;
     void setParamLocked(const juce::String& paramId, bool locked);
@@ -137,6 +164,18 @@ private:
     std::array<openhatter::core::MidiTrigger, kMidiEventCapacityPerBlock> midiTriggers_{};
     std::array<openhatter::core::MidiCcEvent, kMidiEventCapacityPerBlock> midiCcEvents_{};
     std::atomic<bool> auditionPending_{ false };
+    std::atomic<bool> panicPending_{ false };
+    std::atomic<int> pendingMidiProgram_{ -1 };
+    int midiBankMsb_ = 0;
+    int midiBankLsb_ = 0;
+    float pitchBendSemis_ = 0.0f;
+    suite::ExtendedSettings extendedSettings_;
+    mutable suite::TripleBuffer<suite::RtSettings> rtSettings_;
+    suite::MtsEspClient mtsClient_;
+    suite::PatchBankManager patchManager_;
+    juce::File userBanksRoot_;
+    juce::ValueTree lastLoadedState_;
+    juce::ValueTree clipboardState_;
     std::atomic<int> currentProgram_{ 0 };
     std::atomic<bool> legacySound_{ false };
     std::atomic<bool> presetEdited_{ false };
