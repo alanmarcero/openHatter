@@ -1,79 +1,66 @@
-# openHatter v4.7.0
+# openHatter
 
-[Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest)
+A tunable spun-bronze and air hi-hat synthesizer plugin for electronic and trance drums, combining a 10-model air engine, modal bronze shell resonators, and pitch-tracking stick strikes.
 
-## Beta
+[Download latest release](https://github.com/alanmarcero/openHatter-releases/releases/latest) | [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins](https://alanmarcero.com/plugins)
 
-All of these plugins are in beta. The macOS and Linux builds are not up to date, so the Windows build is the one to use for now. A plugin can change dramatically from one release to the next, but the goal is for each one to keep getting better.
+![openHatter](docs/screenshots/preview.png)
 
-openHatter is a spun-bronze and air hi-hat synthesizer built for trance and club drums. Pair a ten-mode hiss engine and bronzed modal shell resonators with a pitch-tracking stick strike, one-shot open tails up to 2.4 seconds, or held synth notes.
+## Features
 
-![Native openHatter editor showing the selected hat, hiss and body decay bars, MIDI monitor and controls for hiss, bronze body and stick layers](docs/screenshots/preview.png)
+openHatter synthesizes closed ticks, off-beat open hats, rides, and held cymbal washes across four editor views (`Hat`, `Layers`, `Pattern`, and `Effects`) with an `Advanced controls` toggle for extended shaping parameters.
 
-The **More air models** selector adds Pulse Stack and Digital Metal. Set it to Off to use the original Air type selector. See the [hat technique review](docs/hat-techniques.md) for the source techniques and coverage.
+The `Hat` view displays an animated off-beat cymbal synchronized to the host clock (138 BPM in standalone), live Air and Body decay meters, a MIDI input monitor, the draggable ADSR `Amplitude envelope`, and the master `Output` strip. Select `One-shot` to play natural tails (release capped at 800 ms) or `Hold notes` to sustain until a matching MIDI note-off (release up to 20 s).
 
-## Find a hat
+The `Layers` view separates the air tail from the bronze body and stick articulation:
+- Air tail offers 8 models under `Air type` (`909 Crisp`, `Anjuna Silk`, `Velvet Shimmer`, `Lo-Fi Crunch`, `808 Analog Metal`, `Bronze Shimmer`, `Trance Sizzle`, `Spectral Wash`) plus 2 under `More air models` (`Pulse Stack`, `Digital Metal`). DSP uses 4x oversampled PolyBLEP metal oscillators, TPT ZDF state-variable filters, and split-band ADAA saturation.
+- Bronze body pairs a 14-mode bronze cymbal bank with 4 shell resonators and fractional MIDI `Key tracking` (0 to 100%).
+- Stick contact selects `Crisp Stick`, `Pedal Foot`, or `Laser Tick` with 1 to 5 micro-bounce strikes, bounce spread, decay, humanization, and stereo pan spread.
 
-Choose a factory hat under **Preset** or step through the bank with **Previous** and **Next**. The box names the loaded factory or user preset and adds an asterisk after the first edit. **Preview hat** plays a one-shot at the last incoming pitch, or C4 before the first note. The 112 factory sounds cover 13 styles, including House, Garage, Breaks, Electro, Dub, Minimal, and Hard Dance. The original 56 program slots remain in place.
+The `Pattern` view configures a velocity response curve (0.25 to 4.0) scaling air, stick, and reverb together, alongside a host-grid-aligned `Roll` generator (`1/8`, `1/16`, `1/32`). Standard MIDI CC 7 (output volume) and CC 74 (air brightness) remain active unless reassigned, and CC 120/123 stop active hits and rolls. Right-click any parameter or editor button to map MIDI CC (0-127) or toggle `Lock Param`.
 
-| Style | Try | What to listen for |
+The `Effects` view chains a 4x oversampled `Exciter` (`Tape Warmth`, `Tube Sheen`, `Hard Clip`, `Crystal Exciter`), a parallel stereo `Dynamics` compressor, and a `Space` stage containing a 4-line Jot FDN gated shimmer reverb, a tempo-synced dotted-sixteenth stereo ping-pong echo, and a host-synced `Reverse sync` swell (`Off`, `Beat End (Sync)`, `Beat 4 Auto`, `1/2 Beat`, `1/4 Beat`). The `Output` strip provides stereo width, a note-snapped 3-band EQ (`E1`-`E3`, `B4`-`B6`, `A#7`-`A#9`, +/-12 dB), a brickwall limiter, output gain, and a peak meter.
+
+Audio routing exposes the main stereo `Output` plus three optional auxiliary stereo buses (`Air`, `Chick`, `Reverb`) with 0 samples of reported latency. The plugin includes 112 factory presets across 13 styles (Uplifting, Rolling, Progressive, Psy, Tech, Classic, House, Garage, Breaks, Electro, Dub, Minimal, and Hard Dance), searchable user presets with favorites in `Documents/Alan Marcero/openHatter/Presets`, Undo/Redo (`Cmd/Ctrl+Z`, `Shift+Cmd/Ctrl+Z`), A/B compare (`A to B`, `B to A`), `Lock in` cached WAV playback, and `Drag WAV` export.
+
+## Controls
+
+| View | Controls | Range / options |
 | --- | --- | --- |
-| Uplifting | Euphoria Open / Skyward Wash | Full-bodied 138 BPM offbeats and long shimmering trance rides |
-| Rolling | Heavy Floor Open | Solid club pocket with warm bronze shell weight |
-| Progressive | Silk Offbeat | Smooth wide air tail and gentle stick attack |
-| Psy | Spectral Orbit | Modulated comb shimmer and pitched laser transient |
-| Tech | Industrial Bronze | Tight, saturated mid-bronze punch |
-| Classic | 909 Full Bronze | Thick analog-machine open cymbals with long ring |
-| House | Open Floor / Velvet Offbeat | Warm pulse-stack and smooth offbeat club hats |
-| Garage | Skipping Pulse / Swing Shaker | Bounced UKG shuffles, tight ghost ticks, and swung shakers |
-| Breaks | Broken Bronze / Reverse Edge | Punchy breakbeat cymbals and synced reverse swells |
-| Electro | Digital Tick / Diode Air | Quantized 6-bit hats, laser contacts, and diode-driven air |
-| Dub | Echo Wash / Tape Air | Tape-saturated hits with dotted-sixteenth echo and spring tails |
-| Minimal | Fine Tick / Dry Contact | Ultra-short dry clicks and thin metallic accents |
-| Hard Dance | Clipped Air / Heavy Ride | Hard-clipped offbeats and driving rides |
+| Hat | Amplitude envelope (`One-shot` / `Hold notes`), Output strip | Attack 0.05-20 ms, Decay 1-600 ms, Sustain 0-100%, Release 0-20 s; Width 0-200%, 3-band note EQ (+/-12 dB), Limiter ceiling -12 to 0 dB, Output gain -36 to +12 dB |
+| Layers (Air tail) | Air type, More air models, Decay, Low-pass, Air level; Advanced: Attack, Hold, Curve, High-pass, Air width | 10 models, Decay 20-2400 ms, HPF 60 Hz-6 kHz, LPF 1.5-20 kHz, Hold 0-120 ms, Air width 0-200% |
+| Layers (Body & stick) | Body level, Body tone, Body decay, Contact, Strikes, Stick tone, Stick level; Advanced: Bounce spread/decay/level/pan, Humanize, Key tracking | Body decay 25-900 ms, 3 contact types, 1-5 strikes, Stick tone 1-14 kHz, Bounce spread 2-45 ms, Key tracking 0-100% |
+| Pattern | Roll on/off, Division, Velocity curve | `1/8`, `1/16`, `1/32`; Velocity 0.25-4.0 |
+| Effects | Exciter (type, drive, sheen, mix), Dynamics (threshold, ratio, attack, release, makeup, mix), Space (size, decay, damping, gate, mix, echo mix, reverse sync/mix) | 4 exciter curves, Comp threshold -40 to 0 dB (1:1-20:1), Reverb decay 50-2500 ms, Gate Off or up to 1500 ms, 5 reverse modes |
 
-## Shape the hit
+## Screenshots
 
-On **Hat**, **Air tail** selects from **8 air types** (*909 Crisp*, *Anjuna Silk*, *Velvet Shimmer*, *Lo-Fi Crunch*, *808 Analog Metal*, *Bronze Shimmer*, *Trance Sizzle*, and *Spectral Wash*) along with **Decay** (20–2400 ms), **Low-pass**, **Air level**, **Air color** tilt, **Density**, and pre-envelope analog **Saturation**. **Bronze body & stick** adds spun-bronze shell resonators (**Body level**, **Body tone**, **Body decay**) above the stick strike. **Contact** picks the stick sound for the row below it (**Strikes**, **Stick tone**, **Stick level**). **Detailed controls** reveals air attack and hold (up to 120 ms), tail curve, high-pass, stereo width, decay morph, and bounce timing. **Output** puts stereo width, the dual-layer 3-band EQ (±12 dB inner cap, note-snapped outer collar across two octaves per band), the brickwall limiter, output gain and a peak meter on the main page, in signal order. Output gain comes after the limiter, so a boost can push peaks past **Limiter ceiling**. The meter holds each peak for a second, and its light stays on after a peak above 0 dBFS until you click it.
+Amplitude envelope in Hold notes mode with a 20-second release:
 
-The animated cymbal opens on the offbeat and follows the host through tempo changes and seeks. It rests when transport stops and uses a 138 BPM clock in Standalone. The dual decay bars show live **Air** and **Body** decay times. The MIDI monitor shows the last played note, frequency and velocity. Factory hats run from tight closed ticks around 70 ms to open rides past a second. Each section's **Lock** keeps its settings when browsing.
+![openHatter Hold notes envelope](assets/openHatter-envelope.png)
 
-## Play sustained notes
+Effects view with Exciter, Dynamics, and Space panels:
 
-Open **Envelope** and select **Hold notes**. Attack brings the air in, decay settles them at the sustain level, and a matching note-off on the same MIDI channel starts release. Release runs from zero to 20 seconds. Select **One-shot** to let the sound finish on its own. The four envelope controls also shape the one-shot within its natural tail. With **Hold notes** on, the Hat page shows **Held** and dims Attack, Hold, Decay and Curve, because they only shape **Preview hat**. One-shot hits cap Release at 800 ms, so the Release arc turns grey past that point. The selected play mode stays active when you browse presets.
+![openHatter Effects panel](assets/openHatter-effects.png)
 
-![Native Envelope page in Hold notes mode with editable attack, decay, sustain and release](assets/openHatter-envelope.png)
+## Formats and platforms
 
-## Performance and effects
+`CMakeLists.txt` configures the plugin for `VST3`, `AU`, `LV2`, and `Standalone` targets (with `AU` built on macOS).
 
-On **Performance**, set separate velocity curves for air, stick and reverb. Each curve is drawn above its knob: below 1.00 lifts soft hits, and above 1.00 makes them quieter. A note-off on the choke note (F#2, note 42, by default) or a high value on the choke CC (4) closes a ringing hat. **Learn** under either control sets it from the next note or controller you send. CC 7 controls output volume and CC 74 controls air brightness unless reassigned. Right-click any parameter control to lock it or assign a MIDI CC, or right-click any editor button (preview, preset navigation, undo/redo, A/B, preset browser, WAV export, page tabs, advanced view, and section locks) to map a MIDI CC trigger. **Roll on** repeats the last hit at host-synced eighth, sixteenth or thirty-second notes. Set swing and a fourth-hit accent. Rolls pause with the host and end on a choke.
+All plugins in this collection are in beta. Prebuilt GitHub releases currently ship Windows x64 binaries (`openHatter-Windows.zip`), while macOS and Linux release builds are not yet kept up to date.
 
-On **Effects**, shape the exciter, parallel compressor and reverb, or add a synced reverse swell. Output EQ, master width, output gain and limiting live on the **Hat** page under **Output**. Three optional stereo buses carry air, stick and reverb for separate mixing. They include output gain and bypass shared effects and master width.
+## Build from source
 
-[See the detailed Hat, Performance and Effects pages.](docs/SCREENSHOTS.md)
+Requires CMake 3.22 or newer and a C++20 compiler. CMake fetches JUCE 8.0.9 and Catch2 v3.9.1 via `FetchContent`.
 
-## Changes in 4.7
+```sh
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
+ctest --test-dir build --output-on-failure
+```
 
-The window resizes freely and remembers its size. Undo and redo cover sound changes, including Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z. A and B each hold a full sound, and Copy writes the one you hear into the other. Presets searches factory hats and the sounds you save under Documents/Alan Marcero/openHatter/Presets. Factory hats stay read-only, and the star keeps favorites. Drag exports the locked hit, or a fresh render when nothing is locked.
+On multi-config generators such as Visual Studio or Xcode, pass `-C Release` to `ctest`.
 
-## Changes in 4.6.1
+## License
 
-Most factory hats are noisy cymbals. The bronze partials and the velvet shimmer no longer ring through the tail unless the sound is meant to be a bell: **Starlight Ride** and **Heavy Bronze Ride** keep that tone. Saved parameter values still load.
-
-## Changes in 4.6
-
-The hiss modes and bronze shell were retuned from their audio. 909 noise is a resonant hat rather than flat hiss, 808 metal is a highpassed ring of band-limited squares, and the bronze partials reach the air band and darken as they decay. The low chest thump and the DC offset from saturation are gone. Closed factory hats are actually short, open and ride hats keep a longer exponential tail, and the 56 presets are level-matched with the limiter left as a ceiling. Saved sessions keep their parameter values. Sessions saved before this bank show as **Custom sound** until a factory hat is chosen.
-
-## Changes in 4.3
-
-The tuned metal layer is gone, along with its resonators, model, spread, damping, ring mod, root pitch and Lock Pitch controls and the Metal output bus. The air layer no longer follows the played MIDI note, which had darkened it at low drum notes and silenced it near the top of the keyboard. Earlier sessions keep their remaining settings, but their metal layer no longer sounds.
-
-## Changes in 4.1
-
-The stick and pedal oscillators now fade individual overtones as they approach Nyquist. The laser strike follows a continuous downward pitch sweep and fades when it reaches the upper frequency limit. These changes also apply to stick bounces and held-note attacks. Earlier sessions retain their parameter values, MIDI behavior and section locks. The preset browser labels sounds from earlier banks **Custom sound** until you pick a new preset.
-
-## Formats and license
-
-The project builds VST3, LV2 and Standalone on macOS, Windows and Linux, plus AU on macOS. See the [latest release](https://github.com/alanmarcero/openHatter-releases/releases/latest) for packaged downloads.
-
-AGPL-3.0. See [LICENSE](LICENSE).
+GNU Affero General Public License v3.0 (AGPL-3.0). See [LICENSE](LICENSE). JUCE remains under its own license.
