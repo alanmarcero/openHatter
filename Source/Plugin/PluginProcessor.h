@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../suite/LastSessionState.h"
 #include "../suite/MidiCcMapping.h"
 
 #include "AbCompare.h"
@@ -152,4 +153,5 @@ private:
     std::vector<uint8_t> lockedWav_;
     mutable std::mutex paramLockMutex_;
     std::set<juce::String> lockedParams_;
+    suite::LastSessionState lastSession_{ *this, "openHatter" };
 };
