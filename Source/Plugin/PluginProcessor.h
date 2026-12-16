@@ -186,6 +186,7 @@ private:
     std::atomic<bool> lockRenderPending_{ false };
     std::atomic<bool> clearLockRequested_{ false };
     double sampleRate_ = 0.0;
+    std::vector<float> monoScratchR_{ std::size_t{ 4096 }, 0.0f };
     int editorWidth_ = kEditorWidth;
     int editorHeight_ = kEditorHeight;
     mutable std::mutex wavMutex_;

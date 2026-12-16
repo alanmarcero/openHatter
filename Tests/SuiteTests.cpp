@@ -214,3 +214,67 @@ TEST_CASE("openHatter CC 121 clears overrides, CC 120 panics, Program Change obe
     CHECK(restored.extendedSettings().rt.midiChannelFilter == 4);
     CHECK(restored.extendedSettings().rt.pitchBendRangeOverride == 12);
 }
+
+TEST_CASE("openHatter mono buffer bounds safety and lockMasterSection recall", "[plugin][suite][mono][masterlock]") {
+    OpenHatterProcessor processor;
+    processor.prepareToPlay(48000.0, 512);
+
+    // 1-channel buffer (128 and 2048 samples) under stereo main bus must render finite mono audio without OOB
+    for (int n : { 128, 2048 }) {
+        juce::AudioBuffer<float> mono(1, n);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 66, 1.0f), 0);
+        processor.processBlock(mono, midi);
+        float peak = 0.0f;
+        for (int i = 0; i < n; ++i) {
+            const float s = mono.getSample(0, i);
+            REQUIRE(std::isfinite(s));
+            peak = std::max(peak, std::abs(s));
+        }
+        CHECK(peak > 0.005f);
+    }
+
+    // lockMasterSection preserves master output/limiter across setStateInformation() and setCurrentProgram()
+    auto setVal = [](OpenHatterProcessor& p, const char* id, float v) {
+        auto* param = p.parameters.getParameter(id);
+        REQUIRE(param != nullptr);
+        param->setValueNotifyingHost(param->convertTo0to1(v));
+    };
+    OpenHatterProcessor src;
+    setVal(src, openhatter::params::kOutputGain, 3.0f);
+    setVal(src, openhatter::params::kLimiterEnabled, 0.0f);
+    setVal(src, openhatter::params::kLimiterCeiling, -0.2f);
+    auto extSrc = src.extendedSettings();
+    extSrc.rt.lockMasterSection = false;
+    extSrc.rt.masterVolumeDb = 1.5f;
+    extSrc.rt.limiterMode = 0;
+    extSrc.rt.limiterCeilingDb = -0.1f;
+    src.applyExtendedSettings(extSrc);
+    juce::MemoryBlock state;
+    src.getStateInformation(state);
+
+    OpenHatterProcessor dst;
+    setVal(dst, openhatter::params::kOutputGain, -6.0f);
+    setVal(dst, openhatter::params::kLimiterEnabled, 1.0f);
+    setVal(dst, openhatter::params::kLimiterCeiling, -2.5f);
+    auto extDst = dst.extendedSettings();
+    extDst.rt.lockMasterSection = true;
+    extDst.rt.masterVolumeDb = -4.5f;
+    extDst.rt.limiterMode = 2;
+    extDst.rt.limiterCeilingDb = -1.8f;
+    dst.applyExtendedSettings(extDst);
+
+    dst.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    CHECK(dst.extendedSettings().rt.lockMasterSection);
+    CHECK(std::abs(dst.extendedSettings().rt.masterVolumeDb - (-4.5f)) < 0.05f);
+    CHECK(dst.extendedSettings().rt.limiterMode == 2);
+    CHECK(std::abs(dst.extendedSettings().rt.limiterCeilingDb - (-1.8f)) < 0.05f);
+    CHECK(std::abs(dst.parameters.getRawParameterValue(openhatter::params::kOutputGain)->load() - (-6.0f)) < 0.1f);
+    CHECK(dst.parameters.getRawParameterValue(openhatter::params::kLimiterEnabled)->load() > 0.5f);
+    CHECK(std::abs(dst.parameters.getRawParameterValue(openhatter::params::kLimiterCeiling)->load() - (-2.5f)) < 0.1f);
+
+    dst.setCurrentProgram(4);
+    CHECK(std::abs(dst.parameters.getRawParameterValue(openhatter::params::kOutputGain)->load() - (-6.0f)) < 0.1f);
+    CHECK(dst.parameters.getRawParameterValue(openhatter::params::kLimiterEnabled)->load() > 0.5f);
+    CHECK(std::abs(dst.parameters.getRawParameterValue(openhatter::params::kLimiterCeiling)->load() - (-2.5f)) < 0.1f);
+}
