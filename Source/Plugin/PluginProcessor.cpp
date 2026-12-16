@@ -159,8 +159,9 @@ void OpenHatterProcessor::dispatchMidiActions() {
     }
 }
 
-void OpenHatterProcessor::prepareToPlay(double sampleRate, int) {
+void OpenHatterProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     sampleRate_ = sampleRate;
+    monoScratchR_.assign(static_cast<std::size_t>(std::max(samplesPerBlock, 4096)), 0.0f);
     engine_.prepare(sampleRate);
 }
 
@@ -182,14 +183,18 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     juce::ScopedNoDenormals noDenormals;
 
     const int numSamples = buffer.getNumSamples();
-    for (int ch = 0; ch < buffer.getNumChannels(); ++ch) {
+    const int totalBufCh = buffer.getNumChannels();
+    if (numSamples <= 0 || totalBufCh <= 0) {
+        return;
+    }
+    for (int ch = 0; ch < totalBufCh; ++ch) {
         buffer.clear(ch, 0, numSamples);
     }
 
-    auto mainOutput = getBusBuffer(buffer, false, 0);
-    if (mainOutput.getNumChannels() < 2) {
-        return;
-    }
+    // Bounds-checked directly against buffer.getNumChannels() so mono/partial buffers never read OOB.
+    const int bus0Ch = getChannelCountOfBus(false, 0);
+    const int mainCh = std::min(totalBufCh, std::max(1, bus0Ch));
+    const bool isMonoMain = (mainCh < 2);
 
     openhatter::core::Transport transport;
     if (auto* playHead = getPlayHead()) {
@@ -216,9 +221,19 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         pitchBendSemis_ = 0.0f;
     }
 
-    auto airOutput = getBusBuffer(buffer, false, 1);
-    auto chickOutput = getBusBuffer(buffer, false, 2);
-    auto reverbOutput = getBusBuffer(buffer, false, 3);
+    int chOff = bus0Ch;
+    const auto safeStereoBusOffset = [&](int busIdx) -> int {
+        if (busIdx >= getBusCount(false)) return -1;
+        const int busCh = getChannelCountOfBus(false, busIdx);
+        const int off = chOff;
+        chOff += busCh;
+        if (getBus(false, busIdx)->isEnabled() && busCh >= 2 && off >= 0 && off + 2 <= totalBufCh)
+            return off;
+        return -1;
+    };
+    const int airCh = safeStereoBusOffset(1);
+    const int chickCh = safeStereoBusOffset(2);
+    const int reverbCh = safeStereoBusOffset(3);
 
     const double beatsPerSample = (std::isfinite(transport.bpm) && transport.bpm > 0.0 ? transport.bpm : 138.0) / (60.0 * sampleRate_);
     const auto scaleType = static_cast<suite::ScaleLockType>(rt.scaleLockType);
@@ -335,34 +350,52 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         }
 
         openhatter::core::LayerOutputBuffers layerOutputs;
-        if (airOutput.getNumChannels() >= 2) {
-            layerOutputs.airLeft = airOutput.getWritePointer(0, start);
-            layerOutputs.airRight = airOutput.getWritePointer(1, start);
+        if (airCh >= 0) {
+            layerOutputs.airLeft = buffer.getWritePointer(airCh, start);
+            layerOutputs.airRight = buffer.getWritePointer(airCh + 1, start);
         }
-        if (chickOutput.getNumChannels() >= 2) {
-            layerOutputs.chickLeft = chickOutput.getWritePointer(0, start);
-            layerOutputs.chickRight = chickOutput.getWritePointer(1, start);
+        if (chickCh >= 0) {
+            layerOutputs.chickLeft = buffer.getWritePointer(chickCh, start);
+            layerOutputs.chickRight = buffer.getWritePointer(chickCh + 1, start);
         }
-        if (reverbOutput.getNumChannels() >= 2) {
-            layerOutputs.reverbLeft = reverbOutput.getWritePointer(0, start);
-            layerOutputs.reverbRight = reverbOutput.getWritePointer(1, start);
+        if (reverbCh >= 0) {
+            layerOutputs.reverbLeft = buffer.getWritePointer(reverbCh, start);
+            layerOutputs.reverbRight = buffer.getWritePointer(reverbCh + 1, start);
         }
-        float* channelPointers[2] = { mainOutput.getWritePointer(0, start), mainOutput.getWritePointer(1, start) };
         auto settings = openhatter::params::readSettings(parameters, &midiCc);
         settings.synth.pitchBendSemitones = pitchBendSemis_;
         if (sustainChanged) engine_.setSustain(sustainValue, settings);
-        engine_.process(settings, position,
-                        std::span<const openhatter::core::MidiTrigger>(midiTriggers_.data(), triggerCount),
-                        channelPointers, 2, length,
-                        std::span<const openhatter::core::MidiCcEvent>(midiCcEvents_.data(), ccEventCount),
-                        &layerOutputs);
-        blockPeak = std::max(blockPeak, engine_.currentPeak());
+        if (isMonoMain) {
+            if (static_cast<std::size_t>(length) <= monoScratchR_.size()) {
+                std::fill_n(monoScratchR_.data(), static_cast<std::size_t>(length), 0.0f);
+                float* channelPointers[2] = { buffer.getWritePointer(0, start), monoScratchR_.data() };
+                engine_.process(settings, position,
+                                std::span<const openhatter::core::MidiTrigger>(midiTriggers_.data(), triggerCount),
+                                channelPointers, 2, length,
+                                std::span<const openhatter::core::MidiCcEvent>(midiCcEvents_.data(), ccEventCount),
+                                &layerOutputs);
+                float* outL = buffer.getWritePointer(0, start);
+                for (int i = 0; i < length; ++i)
+                    outL[i] = 0.5f * (outL[i] + monoScratchR_[static_cast<std::size_t>(i)]);
+                blockPeak = std::max(blockPeak, engine_.currentPeak());
+            }
+        } else {
+            float* channelPointers[2] = { buffer.getWritePointer(0, start), buffer.getWritePointer(1, start) };
+            engine_.process(settings, position,
+                            std::span<const openhatter::core::MidiTrigger>(midiTriggers_.data(), triggerCount),
+                            channelPointers, 2, length,
+                            std::span<const openhatter::core::MidiCcEvent>(midiCcEvents_.data(), ccEventCount),
+                            &layerOutputs);
+            blockPeak = std::max(blockPeak, engine_.currentPeak());
+        }
     });
     if (wrapperType == wrapperType_Standalone) {
         auto& bridge = suite::StandaloneAudioBridge::instance();
-        bridge.mixMetronomeIfEnabled(mainOutput.getWritePointer(0), mainOutput.getWritePointer(1), numSamples, sampleRate_);
-        const float* chans[2] = { mainOutput.getReadPointer(0), mainOutput.getReadPointer(1) };
-        bridge.tapAudioBlock(chans, 2, numSamples);
+        float* outL = buffer.getWritePointer(0);
+        float* outR = isMonoMain ? nullptr : buffer.getWritePointer(1);
+        bridge.mixMetronomeIfEnabled(outL, outR, numSamples, sampleRate_);
+        const float* chans[2] = { buffer.getReadPointer(0), isMonoMain ? buffer.getReadPointer(0) : buffer.getReadPointer(1) };
+        bridge.tapAudioBlock(chans, isMonoMain ? 1 : 2, numSamples);
     }
 
     // The meter reads with exchange, so keep the loudest block since its last read.
@@ -414,7 +447,12 @@ const juce::String OpenHatterProcessor::getProgramName(int index) {
 void OpenHatterProcessor::setCurrentProgram(int index) {
     const auto& presets = openhatter::presets::factoryPresets();
     if (index >= 0 && index < static_cast<int>(presets.size())) {
-        const auto lockedParams = paramLockSnapshot();
+        auto lockedParams = paramLockSnapshot();
+        if (extendedSettings_.rt.lockMasterSection) {
+            lockedParams.insert(openhatter::params::kOutputGain);
+            lockedParams.insert(openhatter::params::kLimiterEnabled);
+            lockedParams.insert(openhatter::params::kLimiterCeiling);
+        }
         const bool presetLocked = lockedParams.contains(openhatter::params::kPreset)
             || lockedParams.contains(openhatter::params::kPresetBank);
         if (!presetLocked)
@@ -645,7 +683,13 @@ void OpenHatterProcessor::loadUserPreset(const juce::ValueTree& state, const juc
     if (!hasExtraAir)
         values.emplace_back(openhatter::params::kExtraAirType, 0.0f);
     parameterUndo_->beginChange();
-    openhatter::presets::applyValues(values, parameters, paramLockSnapshot());
+    auto lockedParams = paramLockSnapshot();
+    if (extendedSettings_.rt.lockMasterSection) {
+        lockedParams.insert(openhatter::params::kOutputGain);
+        lockedParams.insert(openhatter::params::kLimiterEnabled);
+        lockedParams.insert(openhatter::params::kLimiterCeiling);
+    }
+    openhatter::presets::applyValues(values, parameters, lockedParams);
     setLoadedPreset(name);
     parameterUndo_->endChange();
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
@@ -732,12 +776,29 @@ void OpenHatterProcessor::applyBinaryState(const void* data, int sizeInBytes, bo
         && wavBlock.fromBase64Encoding(state.getProperty("locked_wav").toString());
     stripSlotExtras(state);
     state.removeProperty("locked_wav", nullptr);
+    const bool prevLock = extendedSettings_.rt.lockMasterSection;
+    const float prevDb = extendedSettings_.rt.masterVolumeDb;
+    const int prevLimMode = extendedSettings_.rt.limiterMode;
+    const float prevLimCeil = extendedSettings_.rt.limiterCeilingDb;
+    const float prevOut = (prevLock && loadSessionExtras && parameters.getParameter(openhatter::params::kOutputGain))
+        ? parameters.getParameter(openhatter::params::kOutputGain)->getValue() : 0.0f;
+    const float prevLimOn = (prevLock && loadSessionExtras && parameters.getParameter(openhatter::params::kLimiterEnabled))
+        ? parameters.getParameter(openhatter::params::kLimiterEnabled)->getValue() : 0.0f;
+    const float prevCeil = (prevLock && loadSessionExtras && parameters.getParameter(openhatter::params::kLimiterCeiling))
+        ? parameters.getParameter(openhatter::params::kLimiterCeiling)->getValue() : 0.0f;
+
     if (loadSessionExtras) {
         midiCc.restoreState(state);
         if (auto extTree = state.getChildWithName("OpenAMExtendedSettings"); extTree.isValid()) {
             if (auto extXml = extTree.createXml()) {
                 suite::ExtendedSettings restored;
                 restored.fromXml(extXml.get());
+                if (prevLock) {
+                    restored.rt.lockMasterSection = true;
+                    restored.rt.masterVolumeDb = prevDb;
+                    restored.rt.limiterMode = prevLimMode;
+                    restored.rt.limiterCeilingDb = prevLimCeil;
+                }
                 extendedSettings_ = restored;
                 rtSettings_.publish(extendedSettings_.rt);
             }
@@ -748,6 +809,11 @@ void OpenHatterProcessor::applyBinaryState(const void* data, int sizeInBytes, bo
 
     restoring_ = true;
     parameters.replaceState(state);
+    if (prevLock && loadSessionExtras) {
+        if (auto* p = parameters.getParameter(openhatter::params::kOutputGain)) p->setValueNotifyingHost(prevOut);
+        if (auto* p = parameters.getParameter(openhatter::params::kLimiterEnabled)) p->setValueNotifyingHost(prevLimOn);
+        if (auto* p = parameters.getParameter(openhatter::params::kLimiterCeiling)) p->setValueNotifyingHost(prevCeil);
+    }
     restoring_ = false;
     hostPresetPending_.store(false);
 
@@ -982,6 +1048,11 @@ void OpenHatterProcessor::initDefaultPatch() {
         auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p);
         if (ranged == nullptr) continue;
         if (locks.contains(ranged->paramID)) continue;
+        if (extendedSettings_.rt.lockMasterSection
+            && (ranged->paramID == openhatter::params::kOutputGain
+                || ranged->paramID == openhatter::params::kLimiterEnabled
+                || ranged->paramID == openhatter::params::kLimiterCeiling))
+            continue;
         if (ranged->paramID == openhatter::params::kPreset || ranged->paramID == openhatter::params::kPresetBank
             || ranged->paramID == openhatter::params::kLockIn) continue;
         ranged->setValueNotifyingHost(ranged->getDefaultValue());
