@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.10.0
+
+- Adds CLAP plugin format, extended settings, patch library, hover info bar, and MIDI panic/pitch-bend/sustain/CC121 support.
+- Guards multi-bus mono buffer bounds with zero-allocation oversized mono block chunking, preserves locked master section across state/preset recall, and fixes temp WAV overwrite and Linux standalone config path.
+
 ## v4.9.2
 
 - Unifies parameter locking across all parameters under a single Right/Alt-click `Lock Param` menu item (checked when enabled) and removes separate lock icons and section locks.
