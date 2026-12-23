@@ -17,11 +17,11 @@ The `Layers` view separates the air tail from the bronze body and stick articula
 - Bronze body pairs a 14-mode bronze cymbal bank with 4 shell resonators and fractional MIDI `Key tracking` (0 to 100%).
 - Stick contact selects `Crisp Stick`, `Pedal Foot`, or `Laser Tick` with 1 to 5 micro-bounce strikes, bounce spread, decay, humanization, and stereo pan spread.
 
-The `Pattern` view configures a velocity response curve (0.25 to 4.0) scaling air, stick, and reverb together, alongside a host-grid-aligned `Roll` generator (`1/8`, `1/16`, `1/32`). Standard MIDI CC 7 (output volume) and CC 74 (air brightness) remain active unless reassigned, and CC 120/123 stop active hits and rolls. Right-click any parameter or editor button to map MIDI CC (0-127) or toggle `Lock Param`.
+The `Pattern` view configures a velocity response curve (0.25 to 4.0) scaling air, stick, and reverb together, alongside a host-grid-aligned `Roll` generator (`1/8`, `1/16`, `1/32`). Pitch bend, sustain, CC 121 reset, and standard MIDI CC 7 (output volume) and CC 74 (air brightness) remain active unless reassigned, and CC 120/123 stop active hits and rolls. Right-click any parameter or editor button to map MIDI CC (0-127) or toggle `Lock Param`.
 
 The `Effects` view chains a 4x oversampled `Exciter` (`Tape Warmth`, `Tube Sheen`, `Hard Clip`, `Crystal Exciter`), a parallel stereo `Dynamics` compressor, and a `Space` stage containing a 4-line Jot FDN gated shimmer reverb, a tempo-synced dotted-sixteenth stereo ping-pong echo, and a host-synced `Reverse sync` swell (`Off`, `Beat End (Sync)`, `Beat 4 Auto`, `1/2 Beat`, `1/4 Beat`). The `Output` strip provides stereo width, a note-snapped 3-band EQ (`E1`-`E3`, `B4`-`B6`, `A#7`-`A#9`, +/-12 dB), a brickwall limiter, output gain, and a peak meter.
 
-Audio routing exposes the main stereo `Output` plus three optional auxiliary stereo buses (`Air`, `Chick`, `Reverb`) with 0 samples of reported latency. The plugin includes 112 factory presets across 13 styles (Uplifting, Rolling, Progressive, Psy, Tech, Classic, House, Garage, Breaks, Electro, Dub, Minimal, and Hard Dance), searchable user presets with favorites in `Documents/Alan Marcero/openHatter/Presets`, Undo/Redo (`Cmd/Ctrl+Z`, `Shift+Cmd/Ctrl+Z`), A/B compare (`A to B`, `B to A`), `Lock in` cached WAV playback, and `Drag WAV` export.
+Audio routing exposes the main stereo `Output` plus three optional auxiliary stereo buses (`Air`, `Chick`, `Reverb`) with 0 samples of reported latency. The plugin includes 112 factory presets across 13 styles (Uplifting, Rolling, Progressive, Psy, Tech, Classic, House, Garage, Breaks, Electro, Dub, Minimal, and Hard Dance), a Patch Library browser, Setup / Extended Settings, a Hover info bar, searchable user presets with favorites in `Documents/Alan Marcero/openHatter/Presets`, Undo/Redo (`Cmd/Ctrl+Z`, `Shift+Cmd/Ctrl+Z`), A/B compare (`A to B`, `B to A`), `Lock in` cached WAV playback, and `Drag WAV` export.
 
 ## Controls
 
@@ -45,7 +45,7 @@ Effects view with Exciter, Dynamics, and Space panels:
 
 ## Formats and platforms
 
-`CMakeLists.txt` configures the plugin for `VST3`, `AU`, `LV2`, and `Standalone` targets (with `AU` built on macOS).
+`CMakeLists.txt` configures the plugin for `VST3`, `AU`, `CLAP`, `LV2`, and `Standalone` targets (with `AU` built on macOS).
 
 All plugins in this collection are in beta. Prebuilt GitHub releases currently ship Windows x64 binaries (`openHatter-Windows.zip`), while macOS and Linux release builds are not yet kept up to date.
 
