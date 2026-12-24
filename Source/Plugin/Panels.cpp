@@ -794,8 +794,8 @@ void OutputPanel::resized() {
     auto row = getLocalBounds().reduced(10, 6).withTrimmedTop(46);
     // The row follows the signal order.
     const std::array<std::pair<juce::Component*, float>, 9> items{{
-        { &masterWidth_, 8.2f }, { &eqLow_, 18.0f }, { &eqMid_, 18.0f }, { &eqHigh_, 18.0f },
-        { &limiterEnabled_, 12.6f }, { &limiterCeiling_, 10.0f }, { &limiterRelease_, 10.0f },
+        { &masterWidth_, 8.2f }, { &eqLow_, 17.0f }, { &eqMid_, 17.0f }, { &eqHigh_, 17.0f },
+        { &limiterEnabled_, 12.6f }, { &limiterCeiling_, 11.5f }, { &limiterRelease_, 11.5f },
         { &outputGain_, 9.0f }, { &peakMeter_, 9.0f }
     }};
     const float total = std::accumulate(items.begin(), items.end(), 0.0f,

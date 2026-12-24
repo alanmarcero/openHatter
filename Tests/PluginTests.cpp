@@ -42,6 +42,12 @@ void checkVisibleControls(juce::Component& component, juce::Component& editor,
             const auto font = box->getLookAndFeel().getComboBoxFont(*box);
             for (int item = 0; item < box->getNumItems(); ++item)
                 CHECK(juce::GlyphArrangement::getStringWidthInt(font, box->getItemText(item)) <= box->getWidth() - 32);
+        } else if (auto* title = dynamic_cast<juce::Label*>(child); title != nullptr && dynamic_cast<openhatter::ui::Knob*>(&component) != nullptr) {
+            INFO(title->getText());
+            const auto area = title->getBorderSize().subtractedFrom(title->getLocalBounds());
+            CHECK(juce::GlyphArrangement::getStringWidth(title->getFont(), title->getText()) * title->getMinimumHorizontalScale()
+                  <= static_cast<float>(area.getWidth()));
+            continue;
         } else if (!dynamic_cast<juce::Slider*>(child)) {
             checkVisibleControls(*child, editor, targets);
             continue;
