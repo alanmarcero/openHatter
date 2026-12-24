@@ -648,8 +648,14 @@ void OpenHatterEditor::toggleExtendedSettings() {
             processor_.extendedSettings().saveDefaults("openHatter");
         };
         cb.onClose = [this] { layoutContent(); };
+        // Hide the controls whose settings openHatter does not read.
+        const suite::ExtendedSettingsCapabilities caps{ .showZeroLatency = false, .showQuality = false,
+            .showSafetyBuffer = false, .showTurboMidi = false, .showMulticore = false, .showOpenGl = false,
+            .showAftertouch = false, .showMpe = false, .showMacros = false, .showTuningControls = false,
+            .showVoiceControls = false, .showVoiceSpread = false, .showAuthenticDac = false, .showScrollWheel = false,
+            .showTooltips = false, .showKeyboard = false, .showPostFxTab = false };
         settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
-            processor_.extendedSettings(), &processor_.midiCc, &processor_.mtsClient(), hw, std::move(cb), "openHatter");
+            processor_.extendedSettings(), &processor_.midiCc, &processor_.mtsClient(), hw, std::move(cb), "openHatter", caps);
         settingsDialog_->setComponentID("extendedSettingsOverlay");
         content_.addChildComponent(*settingsDialog_);
     }
