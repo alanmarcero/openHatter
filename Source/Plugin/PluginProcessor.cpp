@@ -834,6 +834,10 @@ void OpenHatterProcessor::applyBinaryState(const void* data, int sizeInBytes, bo
         if (auto* p = parameters.getParameter(openhatter::params::kLimiterEnabled)) p->setValueNotifyingHost(prevLimOn);
         if (auto* p = parameters.getParameter(openhatter::params::kLimiterCeiling)) p->setValueNotifyingHost(prevCeil);
     }
+    // replaceState skips a bool whose raw value rounds to the restored value.
+    std::ranges::for_each(getParameters(), [](juce::AudioProcessorParameter* parameter) {
+        if (auto* toggle = dynamic_cast<juce::AudioParameterBool*>(parameter)) parameter->setValue(toggle->get() ? 1.0f : 0.0f);
+    });
     restoring_ = false;
     hostPresetPending_.store(false);
 
