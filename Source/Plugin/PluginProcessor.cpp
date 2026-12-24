@@ -448,7 +448,10 @@ double OpenHatterProcessor::getTailLengthSeconds() const {
         * std::max(0.0f, settings.synth.preChickSpreadMs);
     const float dynamicsTailMs = std::max(settings.effects.compressor.releaseMs, settings.effects.limiter.releaseMs);
     const float reverseTailMs = settings.effects.reverseMode == openhatter::core::ReverseSyncMode::Off ? 0.0f : 2000.0f;
-    const float echoTailMs = settings.effects.echoMix > 0.001f ? 1200.0f : 0.0f;
+    // The echo (0.38 feedback, 0.68 out) falls to -60 dB after 7.8 dotted-sixteenth repeats, at the tempo it clamps to.
+    const float reportedBpm = displayBpm.load();
+    const float echoBpm = std::isfinite(reportedBpm) && reportedBpm > 0.0f ? std::clamp(reportedBpm, 40.0f, 260.0f) : 138.0f;
+    const float echoTailMs = settings.effects.echoMix > 0.001f ? 7.8f * 375.0f * 60.0f / echoBpm : 0.0f;
     const float tailMs = releaseMs + preRollMs + synthTailMs + dynamicsTailMs + echoTailMs + 80.0f;
     return std::max(tailMs, reverseTailMs) * 0.001;
 }
