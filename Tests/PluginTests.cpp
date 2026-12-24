@@ -593,6 +593,34 @@ TEST_CASE("Full ADSR holds through sustain and completes a 20-second release", "
     REQUIRE(processor.getTailLengthSeconds() > 20.0);
 }
 
+TEST_CASE("A note-off sent while bypassed releases the held hat", "[plugin][midi]") {
+    OpenHatterProcessor processor;
+    const auto setValue = [&processor](const char* id, float value) {
+        auto* parameter = processor.parameters.getParameter(id);
+        REQUIRE(parameter != nullptr);
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+    };
+    setValue(openhatter::params::kAmpEnabled, 1.0f);
+    setValue(openhatter::params::kAmpSustain, 1.0f);
+    setValue(openhatter::params::kAmpRelease, 0.0f);
+    setValue(openhatter::params::kReverbMix, 0.0f);
+    setValue(openhatter::params::kDistMix, 0.0f);
+    setValue(openhatter::params::kCompMix, 0.0f);
+    processor.prepareToPlay(48000.0, 1024);
+    juce::AudioBuffer<float> buffer(2, 1024);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 69, static_cast<juce::uint8>(110)), 0);
+    processor.processBlock(buffer, midi);
+    midi.clear();
+    midi.addEvent(juce::MidiMessage::noteOff(1, 69), 0);
+    processor.processBlockBypassed(buffer, midi);
+    CHECK(buffer.getMagnitude(0, 1024) == 0.0f);
+    midi.clear();
+    processor.processBlock(buffer, midi);
+    processor.processBlock(buffer, midi);
+    CHECK(buffer.getMagnitude(0, 1024) < 1.0e-7f);
+}
+
 TEST_CASE("MIDI note-off leaves the default one-shot output unchanged", "[plugin][midi]") {
     OpenHatterProcessor withNoteOff;
     OpenHatterProcessor withoutNoteOff;

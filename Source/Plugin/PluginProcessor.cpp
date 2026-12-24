@@ -441,6 +441,13 @@ double OpenHatterProcessor::getTailLengthSeconds() const {
     return std::max(tailMs, reverseTailMs) * 0.001;
 }
 
+void OpenHatterProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
+    // Run the engine so a note-off during bypass still releases its voice.
+    processBlock(buffer, midi);
+    buffer.clear();
+    displayPeak.store(0.0f);
+}
+
 juce::AudioProcessorEditor* OpenHatterProcessor::createEditor() {
     return new OpenHatterEditor(*this);
 }
