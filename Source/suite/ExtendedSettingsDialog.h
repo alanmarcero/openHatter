@@ -627,7 +627,7 @@ private:
             "QUICK-START & SHORTCUTS GUIDE\n\n"
             "- Double-click any knob/slider to reset to its default value.\n"
             "- Hold Shift while dragging for fine high-precision adjustment.\n"
-            "- Right-click or Alt-click any control for Lock Param, Wiggle MIDI Learn, CC Assignment, Value list, Reset, Direct Numeric Entry, and Copy/Paste Value.\n"
+            "- Right-click or Alt-click any control for Lock Param, MIDI CC assignment, and Value list.\n"
             "- Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z: Undo / Redo coalesced parameter gestures.\n"
             "- A / B / A>B in the top toolbar: Instant dual-slot sound comparison.\n"
             "- Drag & Drop .ohtpreset, .xml, .fxp, or .zip files directly onto the plugin window to import.\n"
