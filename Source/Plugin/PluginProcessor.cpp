@@ -390,7 +390,7 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         }
     };
     const int monoMaxSpan = isMonoMain ? static_cast<int>(monoScratchR_.size()) : 0;
-    renderMidiCcSpans(midi, numSamples, midiCc, [&](int spanStart, int spanLen) {
+    const auto renderChunks = [&](int spanStart, int spanLen) {
         if (monoMaxSpan > 0 && spanLen > monoMaxSpan) {
             int pos = 0;
             while (pos < spanLen) {
@@ -401,6 +401,18 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
             return;
         }
         renderSpan(spanStart, spanLen);
+    };
+    renderMidiCcSpans(midi, numSamples, midiCc, [&](int spanStart, int spanLen) {
+        // A span applies pitch bend and sustain from its first sample, so start a new span at each of them.
+        int start = spanStart;
+        for (const auto meta : midi) {
+            if (meta.samplePosition <= start || meta.samplePosition >= spanStart + spanLen || meta.numBytes > 3) continue;
+            const auto msg = meta.getMessage();
+            if (!msg.isPitchWheel() && !(msg.isController() && msg.getControllerNumber() == 64)) continue;
+            renderChunks(start, meta.samplePosition - start);
+            start = meta.samplePosition;
+        }
+        renderChunks(start, spanStart + spanLen - start);
     });
     if (wrapperType == wrapperType_Standalone) {
         auto& bridge = suite::StandaloneAudioBridge::instance();
