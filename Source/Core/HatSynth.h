@@ -318,6 +318,7 @@ private:
     SvfCoeffs nl2Coeffs_{};
     SvfCoeffs sizzleSplitCoeffs_{};
     SvfCoeffs sizzlePostCoeffs_{};
+    size_t sizzleSpan_ = 1;
     SvfCoeffs modelBpCoeffs_{};
     SvfCoeffs modelHpCoeffs_{};
     std::array<std::array<SvfCoeffs, kShellModeCount>, 2> bodyModeCoeffs_{};

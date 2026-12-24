@@ -21,6 +21,8 @@ void DistortionShaper::reset() noexcept {
     deEmphasisState_ = 0.0f;
     toneFilterState_ = 0.0f;
     exciterHpState_ = 0.0f;
+    wetDelay_.fill(0.0f);
+    wetWrite_ = 0;
 }
 
 float DistortionShaper::processSample(float input, DistortionType type, float drive,
@@ -93,7 +95,15 @@ float DistortionShaper::processSample(float input, DistortionType type, float dr
         const float tiltScale = tone < 0.0f ? (1.0f + tone) : (1.0f + 2.2f * tone);
         output = toneFilterState_ + highBand * tiltScale;
     }
-    return finiteOrZero(output);
+    // Keep the oversampler's 48 kHz wet delay (4.1 samples) in seconds.
+    // Then the comb of the dry and wet mix does not move with the rate.
+    const float lag = std::min(30.0f, static_cast<float>(4.1 * std::max(0.0, baseRate / 48000.0 - 1.0)));
+    const auto whole = static_cast<size_t>(lag);
+    wetDelay_[wetWrite_] = finiteOrZero(output);
+    const float newer = wetDelay_[(wetWrite_ + wetDelay_.size() - whole) % wetDelay_.size()];
+    const float older = wetDelay_[(wetWrite_ + wetDelay_.size() - whole - 1) % wetDelay_.size()];
+    wetWrite_ = (wetWrite_ + 1) % wetDelay_.size();
+    return newer + (lag - static_cast<float>(whole)) * (older - newer);
 }
 
 void StereoCompressor::prepare(double sampleRate) {
