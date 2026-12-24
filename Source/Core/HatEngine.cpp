@@ -234,6 +234,7 @@ void HatEngine::reset() noexcept {
     currentHatProgress_ = 1.0f;
     ccVolume_ = 1.0f;
     ccBrightness_ = 1.0f;
+    masterGain_ = -1.0f;
     sustainDown_ = false;
     sustainedNoteOffPending_ = false;
 }
@@ -417,6 +418,7 @@ void HatEngine::process(
     int ccIdx = 0;
     float blockPeak = 0.0f;
     const float outputGain = dbToLin(settings.effects.outputGainDb);
+    const float gainStep = static_cast<float>(1.0 / (0.005 * sampleRate_));
 
     for (int sample = 0; sample < numSamples; ++sample) {
         while (ccIdx < static_cast<int>(controlChanges.size()) && controlChanges[ccIdx].sampleOffset <= sample) {
@@ -475,7 +477,11 @@ void HatEngine::process(
             nextRollPpq_ += rollStepPpq;
         }
 
-        const float masterGain = outputGain * ccVolume_;
+        // A gain change ramps over 5 ms per unit of gain. Silence and the first sample after a reset apply at once.
+        const float targetGain = outputGain * ccVolume_;
+        masterGain_ = masterGain_ < 0.0f || targetGain == 0.0f ? targetGain
+                                                               : std::clamp(targetGain, masterGain_ - gainStep, masterGain_ + gainStep);
+        const float masterGain = masterGain_;
 
         float sL = 0.0f;
         float sR = 0.0f;
