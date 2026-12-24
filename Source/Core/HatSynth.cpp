@@ -337,6 +337,18 @@ void HatSynth::prepare(double sampleRate) {
     stickHpAlpha_ = static_cast<float>(1.0 - std::exp(-2.0 * pi() * 2200.0 / safeRate));
     const double stickLpHz = std::min(10500.0, safeRate * 0.42);
     stickLpAlpha_ = static_cast<float>(1.0 - std::exp(-2.0 * pi() * stickLpHz / safeRate));
+    // Keep the noise level per Hz and the pink corners in Hz at every rate. 48 kHz is unchanged.
+    noiseScale_ = static_cast<float>(std::sqrt(safeRate / 48000.0));
+    // The modes scale their input with the rate, so that a one-sample strike rings the same at all rates.
+    // Noise into the modes must not get louder.
+    modalNoiseScale_ = static_cast<float>(48000.0 / safeRate);
+    constexpr std::array kPinkPoles{ 0.99765, 0.96300, 0.57000 };
+    constexpr std::array kPinkGains{ 0.0990460, 0.2965164, 1.0526913 };
+    for (size_t i = 0; i < kPinkPoles.size(); ++i) {
+        const double pole = std::pow(kPinkPoles[i], 48000.0 / safeRate);
+        pinkPoles_[i] = static_cast<float>(pole);
+        pinkGains_[i] = static_cast<float>(kPinkGains[i] * (1.0 - pole) / (1.0 - kPinkPoles[i]));
+    }
     reverb_.prepare(sampleRate);
     sizzleSplitCoeffs_ = computeSvfCoeffs(3000.0f, 0.5f, sampleRate);
     sizzlePostCoeffs_ = computeSvfCoeffs(4500.0f, 0.7071f, sampleRate);
@@ -686,10 +698,10 @@ void HatSynth::updateFilterCaches(const HatSynthSettings& settings) noexcept {
 
 float HatSynth::generateHissChannel(
     ChannelState& ch, int channelIdx, float strikeExcite, const HatSynthSettings& settings) noexcept {
-    const float white = nextRandom64(ch.prng);
-    ch.pinkB0 = 0.99765f * ch.pinkB0 + white * 0.0990460f;
-    ch.pinkB1 = 0.96300f * ch.pinkB1 + white * 0.2965164f;
-    ch.pinkB2 = 0.57000f * ch.pinkB2 + white * 1.0526913f;
+    const float white = nextRandom64(ch.prng) * noiseScale_;
+    ch.pinkB0 = pinkPoles_[0] * ch.pinkB0 + white * pinkGains_[0];
+    ch.pinkB1 = pinkPoles_[1] * ch.pinkB1 + white * pinkGains_[1];
+    ch.pinkB2 = pinkPoles_[2] * ch.pinkB2 + white * pinkGains_[2];
     const float pink = (ch.pinkB0 + ch.pinkB1 + ch.pinkB2 + white * 0.1848f) * 0.35f;
 
     const float sr = static_cast<float>(sampleRate_);
@@ -795,7 +807,7 @@ float HatSynth::generateHissChannel(
             // Density above about 0.6 keeps the partials ringing (ride / bell).
             // Below that they die in a few dozen milliseconds and the tail is noise.
             const float ring = std::clamp((density - 0.58f) / 0.30f, 0.0f, 1.0f);
-            const float sustainFeed = fullAdsrActive_ ? (0.008f * ring * white) : 0.0f;
+            const float sustainFeed = fullAdsrActive_ ? (0.008f * ring * white * modalNoiseScale_) : 0.0f;
             const float modalInput = strikeExcite + sustainFeed;
             float modalSum = 0.0f;
             std::ranges::for_each(std::views::iota(size_t{0}, kBronzeModeCount), [&](size_t modeIdx) {
@@ -1044,12 +1056,13 @@ HatSynthLayers HatSynth::processSampleLayers(const HatSynthSettings& settings) n
     // Process independent left/right channels uniformly through the same synthesis helper chain.
     std::ranges::for_each(std::views::iota(size_t{0}, size_t{2}), [&](size_t chIdx) {
         auto& ch = channels_[chIdx];
-        float stickNoise = nextRandom64(ch.prng);
+        float stickNoise = nextRandom64(ch.prng) * noiseScale_;
         ch.stickHp += stickHpAlpha_ * (stickNoise - ch.stickHp);
         stickNoise -= ch.stickHp;
         ch.stickLp += stickLpAlpha_ * (stickNoise - ch.stickLp);
         stickNoise = ch.stickLp;
-        const float strikeExcite = mainStrike + bounceImpulses[chIdx] + stickNoise * attackEnvelope * 0.055f;
+        const float strikeExcite = mainStrike + bounceImpulses[chIdx]
+            + stickNoise * attackEnvelope * 0.055f * modalNoiseScale_;
         const float rawTone = generateHissChannel(ch, static_cast<int>(chIdx), strikeExcite, settings);
         // The lowpass closes over the note, the way a real cymbal loses its top.
         const float shadeNow = std::clamp(ch.shade, 0.0f, 1.0f);
@@ -1084,7 +1097,7 @@ HatSynthLayers HatSynth::processSampleLayers(const HatSynthSettings& settings) n
         float bronzeBody = 0.0f;
         if (bodyMix > 0.001f) {
             const float warmPink = (ch.pinkB0 + ch.pinkB1) * 0.35f;
-            const float shellStrike = strikeExcite * 0.72f + warmPink * bodyEnvelope * 0.004f;
+            const float shellStrike = strikeExcite * 0.72f + warmPink * bodyEnvelope * 0.004f * modalNoiseScale_;
             const float transientBed = (warmPink + stickNoise * 0.45f)
                 * (attackEnvelope * 0.85f + preChickGain[chIdx] * 0.25f);
             const float thump = bodyEnvelope > 0.0f ? chestThump : 0.0f;
