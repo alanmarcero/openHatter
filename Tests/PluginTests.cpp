@@ -2487,3 +2487,53 @@ TEST_CASE("The reported tail covers the echo at the slowest tempo", "[plugin][ta
     REQUIRE(loudest > 0.05f);
     CHECK(afterTail < 0.001f);
 }
+
+TEST_CASE("Extended Settings shows only the settings openHatter reads", "[suite][settings]") {
+    juce::ScopedJuceInitialiser_GUI gui;
+    OpenHatterProcessor processor;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    auto* bar = findOne(*editor, true, [](juce::Component& c) { return dynamic_cast<::suite::SuiteBar*>(&c) != nullptr; });
+    dynamic_cast<::suite::SuiteBar*>(bar)->onSettings();
+    auto* dialog = findOne(*editor, true, [](juce::Component& c) {
+        return dynamic_cast<::suite::ExtendedSettingsDialog*>(&c) != nullptr;
+    });
+    juce::StringArray shown;
+    for (auto* child : dialog->getChildren())
+        if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(child)) {
+            shown.addArray(tabs->getTabNames());
+            for (int tab = 0; tab < tabs->getNumTabs(); ++tab)
+                for (auto* control : tabs->getTabContentComponent(tab)->getChildren()) {
+                    if (!control->isVisible()) continue;
+                    if (auto* button = dynamic_cast<juce::Button*>(control)) shown.add(button->getButtonText());
+                    if (auto* label = dynamic_cast<juce::Label*>(control)) shown.add(label->getText());
+                }
+        }
+    REQUIRE(shown.contains("Velocity Curve:"));
+    REQUIRE(shown.contains("Show Docked Bottom Hover Parameter Bar"));
+    for (const char* unread : {
+             "Zero-Latency Mode (0-sample lookahead)",
+             "Realtime Quality:",
+             "Offline Render Quality:",
+             "HW Safety Buffer:",
+             "Turbo MIDI (vs Authentic 31.25 kbps UART)",
+             "CPU Multicore Processing",
+             "OpenGL UI Acceleration (restart editor)",
+             "Aftertouch Curve:",
+             "Enable MPE (Per-Note Bend / Slide CC74 / Pressure)",
+             "Assignable Macros (1-8):",
+             "Master A4 (Hz):",
+             "Fine Tune (cents):",
+             "Polyphony Limit (0=Def):",
+             "Vintage Drift:",
+             "Voice Steal Priority:",
+             "Mono Note Priority:",
+             "Stereo Voice Spread:",
+             "Authentic Hardware DAC Character",
+             "Enable Mouse Scroll-Wheel on Knobs",
+             "Show Tooltips",
+             "Show On-Screen Keyboard",
+             "Post-FX" }) {
+        CAPTURE(unread);
+        CHECK_FALSE(shown.contains(unread));
+    }
+}
