@@ -1,5 +1,26 @@
 # Changelog
 
+## v4.10.2
+
+- The README gives the EQ band note ranges that the plugin uses (A0-A2, A3-A5, A6-A8).
+- Notes released while the host bypasses openHatter stop.
+- A reversed hat ends on the beat. A hat shorter than the sync window swelled early and quietly.
+- pluginval, auval and the VST3 test host no longer write the last-session file.
+- Switch parameters restore as fully on or off when a session loads.
+- At the minimum editor size with advanced controls on, the limiter knobs show their full titles.
+- Standalone crash recovery reads the settings file the app writes.
+- The README screenshots show the current editor.
+- The noise layers keep their level and tone at 96 and 192 kHz. Above 48 kHz the audible part of the noise got quieter.
+- EQ note entry keeps the octave when an accidental crosses it: Cb2 is B1 and B#1 is C2.
+- The high shelf reaches A6 (1760 Hz).
+- The README says what Lock in does: it keeps a rendered hit for Drag WAV and the session, and the plugin always synthesizes.
+- Pitch bend and sustain apply at their own sample at any block size. They applied from the start of the block.
+- Extended Settings hides the tuning file and Reset to 12-TET buttons, which did nothing in openHatter.
+- Output gain and MIDI volume changes ramp over 5 ms instead of stepping, so a CC 7 move does not click.
+- The Settings Guide lists the file types that drag and drop imports (.ohtpreset, .xml, .fxp, .zip), the WAV toolbar button, the three right-click items, and Esc as a close key.
+- The reported tail covers the echo at slow tempos, so offline bounces keep the last repeats. At 40 BPM the tail ended while the echo was at -40 dBFS.
+- Extended Settings hides the controls that openHatter does not use, and the Post-FX tab.
+
 ## v4.10.1
 
 - Adds an app icon to the Windows and macOS builds.
