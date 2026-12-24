@@ -559,6 +559,33 @@ TEST_CASE("Full ADSR note-off matches both MIDI note and channel", "[plugin][mid
                        referenceBuffer.getReadPointer(1) + 128));
 }
 
+TEST_CASE("Pitch bend and sustain land on their sample at any block size", "[plugin][midi]") {
+    const auto render = [](int blockSize) {
+        OpenHatterProcessor processor;
+        processor.prepareToPlay(48000.0, blockSize);
+        std::vector<float> output;
+        for (int done = 0; done < 8192; done += blockSize) {
+            juce::AudioBuffer<float> buffer(2, blockSize);
+            juce::MidiBuffer midi;
+            for (int event = 0; event < 8192; event += 300) {
+                if (event < done || event >= done + blockSize) continue;
+                if (event == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+                midi.addEvent(juce::MidiMessage::pitchWheel(1, 8192 + event / 2), event - done);
+                midi.addEvent(juce::MidiMessage::controllerEvent(1, 64, event % 600 == 0 ? 127 : 0), event - done);
+            }
+            processor.processBlock(buffer, midi);
+            output.insert(output.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + blockSize);
+        }
+        return output;
+    };
+    const auto small = render(64);
+    const auto large = render(2048);
+    float difference = 0.0f;
+    for (size_t index = 0; index < small.size(); ++index)
+        difference = std::max(difference, std::abs(small[index] - large[index]));
+    CHECK(difference < 1.0e-4f);
+}
+
 TEST_CASE("Full ADSR holds through sustain and completes a 20-second release", "[plugin][midi]") {
     OpenHatterProcessor processor;
     const auto setValue = [&processor](const char* id, float value) {
