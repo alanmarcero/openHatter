@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <new>
+#include <numeric>
 #include <ranges>
 
 namespace {
@@ -485,4 +486,32 @@ TEST_CASE("A reversed hat ends on the beat it swells into", "[core][engine][reve
         if (std::abs(reversed[static_cast<size_t>(index)] - forward[static_cast<size_t>(index)]) > 1.0e-6f) lastReversed = index;
     const double beatSample = 48000.0 * 60.0 / 138.0;
     CHECK(std::abs(lastReversed - beatSample) < 48.0);
+}
+
+TEST_CASE("The air layer keeps its level at every sample rate", "[core][engine][rate]") {
+    // The sizzle drive is off: its own rate dependence is a separate issue.
+    const auto airDb = [](double sampleRate) {
+        HatEngine engine;
+        engine.prepare(sampleRate);
+        EngineSettings settings;
+        settings.synth.hissDrive = 0.0f;
+        const MidiTrigger trigger{};
+        const int total = static_cast<int>(sampleRate * 0.4);
+        std::vector<float> left(512), right(512), airL(512), airR(512), chickL(512), chickR(512), revL(512), revR(512);
+        float* channels[]{ left.data(), right.data() };
+        LayerOutputBuffers layers{ airL.data(), airR.data(), chickL.data(), chickR.data(), revL.data(), revR.data() };
+        double sum = 0.0;
+        for (int done = 0; done < total; done += 512) {
+            const int count = std::min(512, total - done);
+            const auto triggers = done == 0 ? std::span<const MidiTrigger>(&trigger, 1) : std::span<const MidiTrigger>();
+            engine.process(settings, Transport{}, triggers, channels, 2, count, {}, &layers);
+            sum += std::inner_product(airL.begin(), airL.begin() + count, airL.begin(), 0.0);
+        }
+        return 10.0 * std::log10(sum / total);
+    };
+    const double reference = airDb(48000.0);
+    for (const double rate : { 44100.0, 96000.0, 192000.0 }) {
+        INFO("rate " << rate << " air " << airDb(rate) << " dB, 48 kHz " << reference << " dB");
+        CHECK(std::abs(airDb(rate) - reference) < 0.3);
+    }
 }

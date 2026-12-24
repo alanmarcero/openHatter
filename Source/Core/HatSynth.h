@@ -275,6 +275,10 @@ private:
     [[nodiscard]] float generateChickSample(ChickType type, float freqHz, int ageSamples, float level) noexcept;
 
     double sampleRate_ = 48000.0;
+    float noiseScale_ = 1.0f;
+    float modalNoiseScale_ = 1.0f;
+    std::array<float, 3> pinkPoles_{ 0.99765f, 0.96300f, 0.57000f };
+    std::array<float, 3> pinkGains_{ 0.0990460f, 0.2965164f, 1.0526913f };
     bool isPlaying_ = false;
     float velocity_ = 1.0f;
     float midiPitchRatio_ = 1.0f; // the stick strike follows the played note; the air/body layer only with key tracking
