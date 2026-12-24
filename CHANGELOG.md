@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.10.1
+
+- Adds an app icon to the Windows and macOS builds.
+- Fixes the Windows build by defining `NOMINMAX` and `NOGDI` before `windows.h`.
+
 ## v4.10.0
 
 - Adds CLAP plugin format, extended settings, patch library, hover info bar, and MIDI panic/pitch-bend/sustain/CC121 support.
