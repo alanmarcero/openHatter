@@ -352,6 +352,8 @@ void HatSynth::prepare(double sampleRate) {
     reverb_.prepare(sampleRate);
     sizzleSplitCoeffs_ = computeSvfCoeffs(3000.0f, 0.5f, sampleRate);
     sizzlePostCoeffs_ = computeSvfCoeffs(4500.0f, 0.7071f, sampleRate);
+    // The sizzle drive averages over one 48 kHz sample at every rate.
+    sizzleSpan_ = static_cast<size_t>(std::clamp(std::lround(safeRate / 48000.0), 1L, 8L));
 
     // Coprime delays with orthogonal feedback signs decorrelate L and R shimmer without altering tone.
     constexpr std::array<std::array<double, 2>, 2> kDiffuserSec{{
@@ -889,8 +891,9 @@ float HatSynth::generateNoiseSample(NoiseType type) noexcept {
 float HatSynth::generateChickSample(ChickType type, float freqHz, int ageSamples, float level) noexcept {
     if (ageSamples < 0) return 0.0f;
     const float t = static_cast<float>(ageSamples) / static_cast<float>(sampleRate_);
-    const float sampleRate = static_cast<float>(sampleRate_);
     // Fade each partial across the top tenth of the band before it can fold back.
+    // Above 48 kHz, use the 48 kHz band, so a high note sounds the same at every rate.
+    const float sampleRate = static_cast<float>(std::min(sampleRate_, 48000.0));
     const auto bandGain = [sampleRate](float hz) {
         return std::clamp((0.5f - hz / sampleRate) * 20.0f, 0.0f, 1.0f);
     };
@@ -1090,7 +1093,7 @@ HatSynthLayers HatSynth::processSampleLayers(const HatSynthSettings& settings) n
         // The post high-pass removes difference tones that fall onto the shell modes.
         const float airLow = stepSvf(air, ch.sizzleSplit, sizzleSplitCoeffs_).lowpass;
         const float sizzle = air - airLow;
-        const float shaped = ch.sizzleAdaa.process(sizzle * driveGain) * driveNorm;
+        const float shaped = ch.sizzleAdaa.process(sizzle * driveGain, sizzleSpan_) * driveNorm;
         const float drivenSizzle = stepSvf(shaped, ch.sizzlePostHp, sizzlePostCoeffs_).highpass;
         const float shapedAir = airLow + (drive > 0.001f ? drivenSizzle : sizzle);
 

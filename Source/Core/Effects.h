@@ -30,11 +30,15 @@ struct AdaaTanh {
     float prevInput = 0.0f;
     float prevAntideriv = 0.0f;
     bool primed = false;
+    std::array<float, 8> spanInputs{};
+    size_t spanWrite = 0;
 
     void reset() noexcept {
         prevInput = 0.0f;
         prevAntideriv = 0.0f;
         primed = false;
+        spanInputs.fill(0.0f);
+        spanWrite = 0;
     }
 
     [[nodiscard]] static float antiderivative(float input) noexcept {
@@ -58,6 +62,19 @@ struct AdaaTanh {
         if (std::abs(delta) < 1.0e-4f)
             return std::tanh(midpoint);
         return std::clamp(antiderivDiff / delta, -1.0f, 1.0f);
+    }
+
+    // Averages tanh over the last span samples, at most 8.
+    [[nodiscard]] float process(float input, size_t span) noexcept {
+        if (span <= 1)
+            return process(input);
+        const float older = spanInputs[(spanWrite + spanInputs.size() - std::min(span, spanInputs.size())) % spanInputs.size()];
+        spanInputs[spanWrite] = input;
+        spanWrite = (spanWrite + 1) % spanInputs.size();
+        const float delta = input - older;
+        if (std::abs(delta) < 1.0e-4f)
+            return std::tanh(0.5f * (input + older));
+        return std::clamp((antiderivative(input) - antiderivative(older)) / delta, -1.0f, 1.0f);
     }
 };
 
@@ -141,6 +158,8 @@ private:
     float deEmphasisState_ = 0.0f;
     float toneFilterState_ = 0.0f;
     float exciterHpState_ = 0.0f;
+    std::array<float, 32> wetDelay_{};
+    size_t wetWrite_ = 0;
 };
 
 // ============================================================================

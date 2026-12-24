@@ -2488,6 +2488,53 @@ TEST_CASE("The reported tail covers the echo at the slowest tempo", "[plugin][ta
     CHECK(afterTail < 0.001f);
 }
 
+TEST_CASE("Program 0 keeps its level and tone at every sample rate", "[plugin][rate]") {
+    constexpr std::array<std::pair<int, double>, 3> notes{ { { 36, 0.0 }, { 60, 0.4 }, { 84, 0.8 } } };
+    const auto render = [&notes](double rate) {
+        OpenHatterProcessor processor;
+        processor.setCurrentProgram(0);
+        processor.prepareToPlay(rate, 512);
+        const int total = static_cast<int>(rate * 1.2);
+        std::vector<float> left;
+        for (int done = 0; done < total; done += 512) {
+            const int count = std::min(512, total - done);
+            juce::AudioBuffer<float> block(2, count);
+            block.clear();
+            juce::MidiBuffer midi;
+            for (const auto& [note, seconds] : notes) {
+                const int offset = static_cast<int>(rate * seconds) - done;
+                if (offset >= 0 && offset < count)
+                    midi.addEvent(juce::MidiMessage::noteOn(1, note, static_cast<juce::uint8>(100)), offset);
+            }
+            processor.processBlock(block, midi);
+            left.insert(left.end(), block.getReadPointer(0), block.getReadPointer(0) + count);
+        }
+        return left;
+    };
+    // The full level, and the level above 6 kHz for the tone.
+    const auto levelsDb = [](const std::vector<float>& audio, double rate) {
+        juce::IIRFilter highpass;
+        highpass.setCoefficients(juce::IIRCoefficients::makeHighPass(rate, 6000.0));
+        double all = 0.0;
+        double high = 0.0;
+        for (const float sample : audio) {
+            const float upper = highpass.processSingleSampleRaw(sample);
+            all += sample * sample;
+            high += upper * upper;
+        }
+        const auto count = static_cast<double>(audio.size());
+        return std::pair{ 10.0 * std::log10(all / count), 10.0 * std::log10(high / count) };
+    };
+    const auto [referenceDb, referenceHighDb] = levelsDb(render(48000.0), 48000.0);
+    for (const double rate : { 44100.0, 96000.0, 192000.0 }) {
+        const auto [levelDb, highDb] = levelsDb(render(rate), rate);
+        INFO("rate " << rate << ": " << levelDb << " dB, " << highDb << " dB above 6 kHz; at 48 kHz "
+             << referenceDb << " dB and " << referenceHighDb << " dB");
+        CHECK(std::abs(levelDb - referenceDb) < 0.3);
+        CHECK(std::abs(highDb - referenceHighDb) < 0.3);
+    }
+}
+
 TEST_CASE("Extended Settings shows only the settings openHatter reads", "[suite][settings]") {
     juce::ScopedJuceInitialiser_GUI gui;
     OpenHatterProcessor processor;
