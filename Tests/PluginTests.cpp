@@ -1336,6 +1336,26 @@ TEST_CASE("Most factory hats stay noisy instead of ringing like a bell", "[plugi
     CHECK(noisy >= 52);
 }
 
+TEST_CASE("The high shelf reaches down to A6", "[effects][eq]") {
+    // At its corner an RBJ shelf has half its gain: +6 dB of a +12 dB boost.
+    openhatter::core::ThreeBandEq eq;
+    eq.prepare(48000.0);
+    const openhatter::core::ThreeBandEqSettings settings{ 80.0f, 0.0f, 1000.0f, 0.0f, 1760.0f, 12.0f };
+    double inSum = 0.0;
+    double outSum = 0.0;
+    std::ranges::for_each(std::views::iota(0, 9600), [&](int i) {
+        const float x = 0.1f * std::sin(2.0f * 3.14159265f * 1760.0f * static_cast<float>(i) / 48000.0f);
+        float left = x;
+        float right = x;
+        eq.process(left, right, settings);
+        if (i >= 4800) {
+            inSum += static_cast<double>(x) * x;
+            outSum += static_cast<double>(left) * left;
+        }
+    });
+    CHECK_THAT(10.0 * std::log10(outSum / inSum), WithinAbs(6.0, 0.1));
+}
+
 TEST_CASE("OpenHatter exposes 3-band EQ with glide and Output controls on the main page", "[plugin][ui][eq]") {
     openhatter::core::ThreeBandEq eqHigh, eqCut;
     eqHigh.prepare(48000.0);
