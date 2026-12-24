@@ -285,3 +285,10 @@ TEST_CASE("openHatter mono buffer bounds safety and lockMasterSection recall", "
     CHECK(dst.parameters.getRawParameterValue(openhatter::params::kLimiterEnabled)->load() > 0.5f);
     CHECK(std::abs(dst.parameters.getRawParameterValue(openhatter::params::kLimiterCeiling)->load() - (-2.5f)) < 0.1f);
 }
+
+TEST_CASE("Validators and test hosts leave the last session alone", "[suite][session]") {
+    CHECK(suite::LastSessionState::isPluginHelperProcessName("auvaltool"));
+    CHECK(suite::LastSessionState::isPluginHelperProcessName("pluginval"));
+    CHECK(suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost"));
+    CHECK_FALSE(suite::LastSessionState::isPluginHelperProcessName("live"));
+}
