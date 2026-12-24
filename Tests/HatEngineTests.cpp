@@ -515,3 +515,30 @@ TEST_CASE("The air layer keeps its level at every sample rate", "[core][engine][
         CHECK(std::abs(airDb(rate) - reference) < 0.3);
     }
 }
+
+TEST_CASE("An output gain step ramps instead of jumping", "[core][engine][gain]") {
+    // Both engines play the same hat. One steps from 0 dB to +12 dB after 512 samples.
+    const float boost = std::pow(10.0f, 12.0f / 20.0f);
+    const auto render = [](float laterGainDb) {
+        HatEngine engine;
+        engine.prepare(48000.0);
+        EngineSettings settings;
+        settings.effects.limiter.enabled = false;
+        const std::vector<MidiTrigger> triggers{ { .sampleOffset = 0, .noteNumber = 66, .velocity = 0.9f, .audition = false } };
+        Transport transport;
+        std::vector<float> left(2048), right(2048);
+        float* first[]{ left.data(), right.data() };
+        float* second[]{ left.data() + 512, right.data() + 512 };
+        engine.process(settings, transport, triggers, first, 2, 512);
+        settings.effects.outputGainDb = laterGainDb;
+        engine.process(settings, transport, {}, second, 2, 1536);
+        return left;
+    };
+    const auto steady = render(0.0f);
+    const auto stepped = render(12.0f);
+    REQUIRE(std::abs(steady[512]) > 1.0e-4f);
+    for (size_t i = 512; i < 520; ++i) CHECK(std::abs(stepped[i]) <= 1.1f * std::abs(steady[i]));
+    // The ramp from 1 to 3.98 ends after 716 samples.
+    REQUIRE(std::abs(steady[1400]) > 1.0e-4f);
+    for (size_t i = 1400; i < 1408; ++i) CHECK(std::abs(stepped[i] - steady[i] * boost) < 1.0e-5f);
+}
