@@ -511,9 +511,11 @@ void HatEngine::process(
         }
 
         if (reversePlayHead_ >= 0 && reversePlayHead_ < reverseDuration_) {
-            if (reversePlayHead_ < reverseSourceSamplesAvailable_) {
-                const int sourceIndex = reverseSourceSamplesAvailable_ - 1 - reversePlayHead_;
-                const float ramp = static_cast<float>(reversePlayHead_) / static_cast<float>(reverseDuration_);
+            // End the reversed hit on the beat and ramp over its length.
+            const int position = reversePlayHead_ - (reverseDuration_ - reverseSourceSamplesAvailable_);
+            if (position >= 0) {
+                const int sourceIndex = reverseSourceSamplesAvailable_ - 1 - position;
+                const float ramp = static_cast<float>(position) / static_cast<float>(reverseSourceSamplesAvailable_);
                 sL += reversePreviewL_[sourceIndex] * ramp * reverseMix_;
                 sR += reversePreviewR_[sourceIndex] * ramp * reverseMix_;
             }
