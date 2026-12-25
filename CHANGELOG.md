@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.10.3
+
+- The hats keep their 48 kHz level and tone at 88.2 kHz and above. At 192 kHz program 0 was 1.5 dB louder and brighter, because the sizzle drive and the drive mix changed with the sample rate.
+- A high note plays the same stick partials at every sample rate. Above 48 kHz it also played partials over 24 kHz.
+
 ## v4.10.2
 
 - The README gives the EQ band note ranges that the plugin uses (A0-A2, A3-A5, A6-A8).
