@@ -19,6 +19,25 @@ suite::Style editorStyle() {
     };
 }
 
+bool hasActiveTextEditor(const juce::Component& root) {
+    if (const auto* focused = juce::Component::getCurrentlyFocusedComponent();
+        focused != nullptr && (focused == &root || root.isParentOf(focused))) {
+        if (dynamic_cast<const juce::TextEditor*>(focused) != nullptr
+            || focused->findParentComponentOfClass<juce::TextEditor>() != nullptr)
+            return true;
+    }
+    const auto hasEditingLabel = [](const auto& self, const juce::Component& parent) -> bool {
+        return std::ranges::any_of(parent.getChildren(), [&](const juce::Component* child) {
+            if (!child->isVisible())
+                return false;
+            if (const auto* label = dynamic_cast<const juce::Label*>(child); label != nullptr && label->isBeingEdited())
+                return true;
+            return self(self, *child);
+        });
+    };
+    return hasEditingLabel(hasEditingLabel, root);
+}
+
 [[nodiscard]] juce::String directParamId(const juce::Component& component,
                                          const juce::AudioProcessorValueTreeState& apvts) {
     const auto& props = component.getProperties();
@@ -292,6 +311,10 @@ OpenHatterEditor::OpenHatterEditor(OpenHatterProcessor& processorToEdit)
     presetBox_.getProperties().set("lockParamId", openhatter::params::kPreset);
     lockAttachment_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor_.parameters, openhatter::params::kLockIn, lockBtn_);
+    lockBtn_.onClick = [this] {
+        if (lockBtn_.getProperties().contains("midiCcMirror"))
+            processor_.midiCc.clearOverrideFor(openhatter::params::kLockIn);
+    };
 
     presetBrowser_.setLoadFactory([this](int index) {
         processor_.setCurrentProgram(index);
@@ -537,6 +560,8 @@ bool OpenHatterEditor::keyPressed(const juce::KeyPress& key) {
             return true;
         }
     }
+    if (hasActiveTextEditor(*this))
+        return false;
     const auto code = juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(key.getKeyCode()));
     if (key.getModifiers().isCommandDown() && code == 'Z') {
         if (key.getModifiers().isShiftDown())

@@ -36,19 +36,23 @@ private:
     juce::ParameterAttachment attachment_;
 };
 
-class Knob : public Control {
+class Knob : public Control, private juce::Slider::Listener {
 public:
     Knob(Apvts& state, const juce::String& parameterId, const juce::String& title, juce::Colour accent);
+    ~Knob() override;
     void resized() override;
     void bind(Apvts& state, const juce::String& parameterId);
     [[nodiscard]] juce::Slider& slider() noexcept { return slider_; }
 
 private:
+    void sliderValueChanged(juce::Slider* slider) override;
     void showTooltip(const juce::String& text) override;
 
     MidiCcPopupGuard<juce::Slider> slider_;
     juce::Label title_;
     std::unique_ptr<Apvts::SliderAttachment> attachment_;
+    MidiCcMapping* midiCc_ = nullptr;
+    juce::String parameterId_;
 };
 
 /** Dual concentric rotary EQ knob: inner cap adjusts dB (-12..+12), outer collar glides Hz smoothly. */

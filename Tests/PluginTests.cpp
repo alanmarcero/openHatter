@@ -2361,7 +2361,7 @@ TEST_CASE("All pages and views pass layout bounds checks at min, default, and ma
                 std::vector<juce::Rectangle<int>> targets;
                 checkVisibleControls(*editor, *editor, targets);
                 if (const auto* dir = std::getenv("OPENHATTER_LAYOUT_CAPTURE_DIR")) {
-                    const auto image = editor->createComponentSnapshot(editor->getLocalBounds());
+                    const auto image = editor->createComponentSnapshot(editor->getLocalBounds(), true, 2.0f);
                     REQUIRE(image.isValid());
                     auto file = juce::File(dir).getChildFile(
                         juce::String(tab) + "-" + (advanced ? "adv" : "ess") + "-" + juce::String(w) + "x" + juce::String(h) + ".png");
@@ -2376,7 +2376,7 @@ TEST_CASE("All pages and views pass layout bounds checks at min, default, and ma
         std::vector<juce::Rectangle<int>> browserTargets;
         checkVisibleControls(*editor, *editor, browserTargets);
         if (const auto* dir = std::getenv("OPENHATTER_LAYOUT_CAPTURE_DIR")) {
-            const auto image = editor->createComponentSnapshot(editor->getLocalBounds());
+            const auto image = editor->createComponentSnapshot(editor->getLocalBounds(), true, 2.0f);
             REQUIRE(image.isValid());
             auto file = juce::File(dir).getChildFile(juce::String("Presets-") + juce::String(w) + "x" + juce::String(h) + ".png");
             file.deleteFile();
@@ -2384,6 +2384,16 @@ TEST_CASE("All pages and views pass layout bounds checks at min, default, and ma
                 juce::PNGImageFormat{}.writeImageToStream(image, *stream);
         }
         click("Presets");
+        if (const auto* dir = std::getenv("OPENHATTER_LAYOUT_CAPTURE_DIR")) {
+            click("Library");
+            const auto image = editor->createComponentSnapshot(editor->getLocalBounds(), true, 2.0f);
+            REQUIRE(image.isValid());
+            auto file = juce::File(dir).getChildFile(juce::String("Library-") + juce::String(w) + "x" + juce::String(h) + ".png");
+            file.deleteFile();
+            if (auto stream = file.createOutputStream())
+                juce::PNGImageFormat{}.writeImageToStream(image, *stream);
+            click("Library");
+        }
     }
 }
 
@@ -2665,4 +2675,92 @@ TEST_CASE("Value submenu includes direct entry actions and 0.0 dB while Alt-drag
     dragBtn.mouseDrag(drag);
     dragBtn.mouseUp(drag);
     CHECK(exported == 0);
+}
+
+TEST_CASE("Every parameter round-trips formatted text, parses plain zero, and ignores Cmd+Z during active text edits",
+          "[plugin][parameters][keyboard]") {
+    OpenHatterProcessor processor;
+    const std::array<float, 5> stops{ 0.0f, 0.25f, 0.5f, 0.75f, 1.0f };
+    std::ranges::for_each(processor.getParameters(), [&](juce::AudioProcessorParameter* rawParam) {
+        auto* param = dynamic_cast<juce::RangedAudioParameter*>(rawParam);
+        REQUIRE(param != nullptr);
+        CAPTURE(param->getParameterID());
+        const auto defText = param->getText(param->getDefaultValue(), 64);
+        CHECK(param->getText(param->getValueForText(defText), 64) == defText);
+        std::ranges::for_each(stops, [&](float stop) {
+            const auto text = param->getText(stop, 64);
+            CAPTURE(stop, text);
+            CHECK(param->getText(param->getValueForText(text), 64) == text);
+        });
+    });
+
+    const auto textAfterParse = [&](const char* id, const juce::String& input) {
+        auto* param = processor.parameters.getParameter(id);
+        REQUIRE(param != nullptr);
+        return param->getText(param->getValueForText(input), 64);
+    };
+    CHECK(textAfterParse(openhatter::params::kOutputGain, "0") == "0.0 dB");
+    CHECK(textAfterParse(openhatter::params::kOutputGain, "-6") == "-6.0 dB");
+    CHECK(textAfterParse(openhatter::params::kEqLowDb, "0") == "0.0 dB");
+    CHECK(textAfterParse(openhatter::params::kLimiterCeiling, "0") == "0.0 dB");
+    CHECK(textAfterParse(openhatter::params::kNoiseLevel, "50%") == "50%");
+    CHECK(textAfterParse(openhatter::params::kNoiseCurve, "0") == "0%");
+    CHECK(textAfterParse(openhatter::params::kNoiseHPF, "100 Hz") == "100 Hz");
+    CHECK(textAfterParse(openhatter::params::kNoiseLPF, "1.5 kHz") == "1.50 kHz");
+    CHECK(textAfterParse(openhatter::params::kReverbGate, "Off") == "Off");
+    CHECK(textAfterParse(openhatter::params::kReverbGate, "0") == "Off");
+    CHECK(textAfterParse(openhatter::params::kEqLowFreq, "Cb2") == "B1");
+    CHECK(textAfterParse(openhatter::params::kEqLowFreq, "100 Hz") == "G2");
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    REQUIRE(editor != nullptr);
+    auto* gain = processor.parameters.getParameter(openhatter::params::kOutputGain);
+    REQUIRE(gain != nullptr);
+    const auto initialText = gain->getText(gain->getValue(), 64);
+    gain->beginChangeGesture();
+    gain->setValueNotifyingHost(gain->convertTo0to1(-7.5f));
+    gain->endChangeGesture();
+
+    juce::Label inlineEdit;
+    inlineEdit.setEditable(true);
+    inlineEdit.setBounds(0, 0, 40, 20);
+    editor->addAndMakeVisible(inlineEdit);
+    inlineEdit.showEditor();
+    REQUIRE(inlineEdit.isBeingEdited());
+    CHECK_FALSE(editor->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 'z')));
+    CHECK(gain->getText(gain->getValue(), 64) == "-7.5 dB");
+
+    inlineEdit.hideEditor(true);
+    CHECK(editor->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 'z')));
+    CHECK(gain->getText(gain->getValue(), 64) == initialText);
+
+    gain->setValueNotifyingHost(gain->getDefaultValue());
+    const float defaultGainDb = gain->convertFrom0to1(gain->getDefaultValue());
+    processor.midiCc.assignCc(openhatter::params::kOutputGain, 21);
+    REQUIRE(processor.midiCc.applyCc(21, 127));
+    REQUIRE(processor.midiCc.overrideFor(openhatter::params::kOutputGain).has_value());
+    REQUIRE(processor.midiCc.resetParamToDefault(openhatter::params::kOutputGain));
+    CHECK_FALSE(processor.midiCc.overrideFor(openhatter::params::kOutputGain).has_value());
+    CHECK(juce::approximatelyEqual(processor.midiCc.valueFor(openhatter::params::kOutputGain), defaultGainDb));
+
+    juce::Slider* gainSlider = nullptr;
+    const auto findGainSlider = [&](const auto& self, juce::Component& parent) -> void {
+        if (gainSlider != nullptr) return;
+        std::ranges::for_each(parent.getChildren(), [&](juce::Component* child) {
+            if (gainSlider != nullptr) return;
+            if (auto* s = dynamic_cast<juce::Slider*>(child);
+                s != nullptr && s->getComponentID() == openhatter::params::kOutputGain) {
+                gainSlider = s;
+                return;
+            }
+            self(self, *child);
+        });
+    };
+    findGainSlider(findGainSlider, *editor);
+    REQUIRE(gainSlider != nullptr);
+    REQUIRE(processor.midiCc.applyCc(21, 127));
+    refreshMidiCcControl(*gainSlider, openhatter::params::kOutputGain, processor.parameters, processor.midiCc);
+    REQUIRE(processor.midiCc.overrideFor(openhatter::params::kOutputGain).has_value());
+    gainSlider->setValue(static_cast<double>(defaultGainDb), juce::sendNotificationSync);
+    CHECK_FALSE(processor.midiCc.overrideFor(openhatter::params::kOutputGain).has_value());
 }

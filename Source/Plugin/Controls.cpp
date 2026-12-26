@@ -48,18 +48,31 @@ Knob::Knob(Apvts& state, const juce::String& parameterId, const juce::String& ti
     title_.setColour(juce::Label::textColourId, theme::kTextDim);
     addAndMakeVisible(title_);
 
+    slider_.addListener(this);
     bind(state, parameterId);
 }
 
+Knob::~Knob() {
+    slider_.removeListener(this);
+}
+
 void Knob::bind(Apvts& state, const juce::String& parameterId) {
+    midiCc_ = &static_cast<OpenHatterProcessor&>(state.processor).midiCc;
+    parameterId_ = parameterId;
     if (auto* param = state.getParameter(parameterId))
         slider_.setTitle(param->getName(64));
     attachment_ = std::make_unique<Apvts::SliderAttachment>(state, parameterId, slider_);
 }
 
+void Knob::sliderValueChanged(juce::Slider*) {
+    if (midiCc_ != nullptr && slider_.getProperties().contains("midiCcMirror"))
+        midiCc_->clearOverrideFor(parameterId_);
+}
+
 void Knob::resized() {
     auto area = getLocalBounds().withSizeKeepingCentre(getWidth(), std::min(getHeight(), 135));
     title_.setBounds(area.removeFromTop(19));
+    slider_.setTextBoxStyle(juce::Slider::TextBoxBelow, false, std::clamp(getWidth() - 6, 48, 68), 20);
     slider_.setBounds(area);
 }
 
@@ -117,7 +130,11 @@ DualEqKnob::DualEqKnob(Apvts& state, const juce::String& freqId, const juce::Str
         dbSlider_.setDoubleClickReturnValue(true, dbParam->convertFrom0to1(dbParam->getDefaultValue()));
     }
     dbAttachment_ = std::make_unique<Apvts::SliderAttachment>(state, dbId, dbSlider_);
-    dbSlider_.onValueChange = [this] { updateDbReadout(); };
+    dbSlider_.onValueChange = [this] {
+        if (dbSlider_.getProperties().contains("midiCcMirror"))
+            static_cast<OpenHatterProcessor&>(state_.processor).midiCc.clearOverrideFor(dbId_);
+        updateDbReadout();
+    };
     addAndMakeVisible(dbSlider_);
 
     freqSlider_.setName(title + " Freq");
@@ -127,6 +144,10 @@ DualEqKnob::DualEqKnob(Apvts& state, const juce::String& freqId, const juce::Str
     freqSlider_.setWantsKeyboardFocus(true);
     freqSlider_.setInterceptsMouseClicks(false, false);
     freqSliderAttachment_ = std::make_unique<Apvts::SliderAttachment>(state, freqId, freqSlider_);
+    freqSlider_.onValueChange = [this] {
+        if (freqSlider_.getProperties().contains("midiCcMirror"))
+            static_cast<OpenHatterProcessor&>(state_.processor).midiCc.clearOverrideFor(freqId_);
+    };
     addAndMakeVisible(freqSlider_);
 
     dbReadout_.setFont(juce::FontOptions(11.5f, juce::Font::bold));
@@ -459,11 +480,16 @@ Choice::Choice(Apvts& state, const juce::String& parameterId, const juce::String
 
 void Choice::bind(Apvts& state, const juce::String& parameterId) {
     attachment_.reset();
+    box_.onChange = nullptr;
     box_.clear(juce::dontSendNotification);
     if (auto* param = dynamic_cast<juce::AudioParameterChoice*>(state.getParameter(parameterId))) {
         box_.addItemList(param->choices, 1);
         box_.setTitle(param->getName(64));
         attachment_ = std::make_unique<Apvts::ComboBoxAttachment>(state, parameterId, box_);
+        box_.onChange = [&state, parameterId, &box = box_] {
+            if (box.getProperties().contains("midiCcMirror"))
+                static_cast<OpenHatterProcessor&>(state.processor).midiCc.clearOverrideFor(parameterId);
+        };
     }
 }
 
@@ -489,6 +515,10 @@ Toggle::Toggle(Apvts& state, const juce::String& parameterId, const juce::String
     button_.onStateChange();
     button_.setClickingTogglesState(true);
     button_.setColour(juce::TextButton::buttonOnColourId, accent);
+    button_.onClick = [&state, parameterId, &btn = button_] {
+        if (btn.getProperties().contains("midiCcMirror"))
+            static_cast<OpenHatterProcessor&>(state.processor).midiCc.clearOverrideFor(parameterId);
+    };
     addAndMakeVisible(button_);
 }
 
