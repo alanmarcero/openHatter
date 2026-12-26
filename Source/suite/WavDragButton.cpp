@@ -9,13 +9,13 @@ WavDragButton::WavDragButton(std::function<juce::File()> makeFile)
 }
 
 void WavDragButton::mouseDown(const juce::MouseEvent& event) {
-    if (event.mods.isPopupMenu()) return;
     dragStarted_ = false;
     MidiCcPopupGuard<juce::TextButton>::mouseDown(event);
 }
 
 void WavDragButton::mouseDrag(const juce::MouseEvent& event) {
-    if (event.mods.isPopupMenu() || dragStarted_ || makeFile_ == nullptr || event.getDistanceFromDragStart() < 8)
+    if (event.mods.isPopupMenu() || event.mods.isAltDown() || !isDown() || dragStarted_ || makeFile_ == nullptr
+        || event.getDistanceFromDragStart() < 8)
         return;
     const auto file = makeFile_();
     if (!file.existsAsFile())

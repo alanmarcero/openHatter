@@ -681,7 +681,15 @@ juce::File OpenHatterProcessor::createHatWavFile() {
                          .getChildFile("Alan Marcero")
                          .getChildFile("openHatter");
     directory.createDirectory();
+    const auto staleCutoff = juce::Time::getCurrentTime() - juce::RelativeTime::hours(12);
+    std::ranges::for_each(directory.findChildFiles(juce::File::findFiles, false, "openHatter-hat*.wav"),
+                          [staleCutoff](const juce::File& oldFile) {
+                              if (oldFile.getLastModificationTime() < staleCutoff)
+                                  oldFile.deleteFile();
+                          });
     auto file = directory.getNonexistentChildFile("openHatter-hat", ".wav", false);
+    if (file.existsAsFile())
+        file.deleteFile();
     if (!file.replaceWithData(wav.getData(), wav.getSize()))
         return {};
     return file;

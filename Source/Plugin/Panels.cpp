@@ -678,6 +678,8 @@ PeakMeter::PeakMeter(std::atomic<float>& peak) : peak_(peak) {
     startTimerHz(30);
 }
 
+PeakMeter::~PeakMeter() { stopTimer(); }
+
 void PeakMeter::timerCallback() {
     pushPeak(peak_.exchange(0.0f), juce::Time::getMillisecondCounterHiRes());
 }
@@ -794,9 +796,9 @@ void OutputPanel::resized() {
     auto row = getLocalBounds().reduced(10, 6).withTrimmedTop(46);
     // The row follows the signal order.
     const std::array<std::pair<juce::Component*, float>, 9> items{{
-        { &masterWidth_, 8.2f }, { &eqLow_, 17.0f }, { &eqMid_, 17.0f }, { &eqHigh_, 17.0f },
-        { &limiterEnabled_, 12.6f }, { &limiterCeiling_, 11.5f }, { &limiterRelease_, 11.5f },
-        { &outputGain_, 9.0f }, { &peakMeter_, 9.0f }
+        { &masterWidth_, 8.2f }, { &eqLow_, 15.6f }, { &eqMid_, 15.6f }, { &eqHigh_, 15.6f },
+        { &limiterEnabled_, 12.6f }, { &limiterCeiling_, 13.0f }, { &limiterRelease_, 13.0f },
+        { &outputGain_, 10.4f }, { &peakMeter_, 8.8f }
     }};
     const float total = std::accumulate(items.begin(), items.end(), 0.0f,
                                         [](float sum, const auto& item) { return sum + item.second; });

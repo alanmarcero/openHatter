@@ -42,6 +42,7 @@ Knob::Knob(Apvts& state, const juce::String& parameterId, const juce::String& ti
 
     title_.setText(title, juce::dontSendNotification);
     title_.setFont(juce::FontOptions(12.5f, juce::Font::bold));
+    title_.setBorderSize(juce::BorderSize<int>(1, 1, 1, 1));
     title_.setMinimumHorizontalScale(0.75f);
     title_.setJustificationType(juce::Justification::centred);
     title_.setColour(juce::Label::textColourId, theme::kTextDim);
@@ -99,6 +100,7 @@ DualEqKnob::DualEqKnob(Apvts& state, const juce::String& freqId, const juce::Str
     : state_(state), freqId_(freqId), dbId_(dbId), dbAccent_(dbAccent), freqAccent_(freqAccent) {
     title_.setText(title, juce::dontSendNotification);
     title_.setFont(juce::FontOptions(12.5f, juce::Font::bold));
+    title_.setBorderSize(juce::BorderSize<int>(1, 1, 1, 1));
     title_.setMinimumHorizontalScale(0.75f);
     title_.setJustificationType(juce::Justification::centred);
     title_.setColour(juce::Label::textColourId, theme::kTextDim);
@@ -176,7 +178,7 @@ void DualEqKnob::updateDbReadout() {
 
 juce::Rectangle<float> DualEqKnob::dialBounds() const {
     const auto middle = getLocalBounds().withTrimmedTop(18);
-    const float size = static_cast<float>(std::min(72, std::min(middle.getWidth() - 74, middle.getHeight())));
+    const float size = static_cast<float>(std::min(72, std::min(middle.getWidth() - 64, middle.getHeight())));
     return juce::Rectangle<float>(static_cast<float>(middle.getX()) + 2.0f,
                                   middle.toFloat().getCentreY() - size * 0.5f,
                                   size, size);
@@ -323,6 +325,15 @@ void DualEqKnob::mouseDown(const juce::MouseEvent& event) {
         mapping.addMenuItems(midiCc, freqId_);
         menu.addSubMenu("MIDI CC", midiCc);
         juce::PopupMenu valueMenu;
+        constexpr int kEqResetId = 100001;
+        constexpr int kEqEnterId = 100002;
+        constexpr int kEqCopyId = 100003;
+        constexpr int kEqPasteId = 100004;
+        valueMenu.addItem(kEqResetId, "Default");
+        valueMenu.addItem(kEqEnterId, "Enter Value...");
+        valueMenu.addItem(kEqCopyId, "Copy");
+        valueMenu.addItem(kEqPasteId, "Paste", mapping.hasCopiedValue());
+        valueMenu.addSeparator();
         std::vector<float> valueItems;
         mapping.addValueMenuItems(valueMenu, freqId_, valueItems);
         menu.addSubMenu("Value", valueMenu);
@@ -336,6 +347,10 @@ void DualEqKnob::mouseDown(const juce::MouseEvent& event) {
                     return;
                 }
                 auto& midiMapping = owner.midiCc;
+                if (itemId == kEqResetId) { midiMapping.resetParamToDefault(safe->freqId_); return; }
+                if (itemId == kEqEnterId) { midiMapping.promptDirectValueEntry(safe->freqId_, *safe); return; }
+                if (itemId == kEqCopyId) { midiMapping.copyParamValue(safe->freqId_); return; }
+                if (itemId == kEqPasteId) { midiMapping.pasteParamValue(safe->freqId_); return; }
                 if (midiMapping.applyMenuItem(safe->freqId_, itemId)
                     || midiMapping.applyValueMenuItem(safe->freqId_, itemId, values))
                     return;
@@ -433,6 +448,7 @@ Choice::Choice(Apvts& state, const juce::String& parameterId, const juce::String
 
     title_.setText(title, juce::dontSendNotification);
     title_.setFont(juce::FontOptions(12.5f, juce::Font::bold));
+    title_.setBorderSize(juce::BorderSize<int>(1, 1, 1, 1));
     title_.setMinimumHorizontalScale(0.75f);
     title_.setJustificationType(juce::Justification::centred);
     title_.setColour(juce::Label::textColourId, theme::kTextDim);

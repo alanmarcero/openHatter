@@ -320,9 +320,82 @@ public:
                 return;
             }
         }
+        std::vector<float> presets;
+        presets.reserve(22);
         std::ranges::for_each(std::views::iota(0, 21), [&](int i) {
-            addValue(static_cast<float>(i) / 20.0f);
+            presets.push_back(static_cast<float>(i) / 20.0f);
         });
+        if (range.start < 0.0f && range.end > 0.0f) {
+            const float zeroNorm = parameter.convertTo0to1(0.0f);
+            const bool hasZero = std::ranges::any_of(presets, [zeroNorm](float v) {
+                return std::fabs(v - zeroNorm) < 1e-3f;
+            });
+            if (!hasZero)
+                presets.insert(std::ranges::upper_bound(presets, zeroNorm), zeroNorm);
+        }
+        std::ranges::for_each(presets, addValue);
+    }
+
+    bool hasCopiedValue() const noexcept { return hasCopiedNorm_; }
+
+    bool resetParamToDefault(juce::StringRef id) {
+        auto* entry = find(id);
+        if (entry == nullptr) return false;
+        entry->clearOverride();
+        entry->parameter.beginChangeGesture();
+        entry->parameter.setValueNotifyingHost(entry->parameter.getDefaultValue());
+        entry->parameter.endChangeGesture();
+        return true;
+    }
+
+    bool copyParamValue(juce::StringRef id) {
+        const auto* entry = find(id);
+        if (entry == nullptr) return false;
+        copiedNorm_ = entry->parameter.convertTo0to1(entry->effectiveValue());
+        hasCopiedNorm_ = true;
+        return true;
+    }
+
+    bool pasteParamValue(juce::StringRef id) {
+        if (!hasCopiedNorm_) return false;
+        auto* entry = find(id);
+        if (entry == nullptr) return false;
+        entry->clearOverride();
+        entry->parameter.beginChangeGesture();
+        entry->parameter.setValueNotifyingHost(copiedNorm_);
+        entry->parameter.endChangeGesture();
+        return true;
+    }
+
+    void promptDirectValueEntry(juce::String id, juce::Component& anchor) {
+        auto* entry = find(id);
+        if (entry == nullptr) return;
+        const float curNorm = entry->parameter.convertTo0to1(entry->effectiveValue());
+        const auto curText = entry->parameter.getText(curNorm, 64);
+        auto* aw = new juce::AlertWindow("Enter Value: " + entry->parameter.getName(64),
+                                         "Current: " + curText,
+                                         juce::MessageBoxIconType::NoIcon, &anchor);
+        aw->addTextEditor("val", curText, "Value:");
+        aw->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        aw->enterModalState(true,
+            juce::ModalCallbackFunction::create([this, aw, paramId = std::move(id),
+                                                 safe = juce::Component::SafePointer<juce::Component>(&anchor)](int res) {
+                if (res != 1 || safe == nullptr) return;
+                auto* e = find(paramId);
+                if (e == nullptr) return;
+                const auto txt = aw->getTextEditorContents("val").trim();
+                if (txt.isEmpty()) return;
+                const float parsed = e->parameter.getValueForText(txt);
+                const auto rng = e->parameter.getNormalisableRange();
+                const float fallback = e->parameter.convertTo0to1(std::clamp(txt.getFloatValue(), rng.start, rng.end));
+                const float parsedNorm = std::isfinite(parsed) ? std::clamp(parsed, 0.0f, 1.0f) : fallback;
+                e->clearOverride();
+                e->parameter.beginChangeGesture();
+                e->parameter.setValueNotifyingHost(parsedNorm);
+                e->parameter.endChangeGesture();
+            }),
+            true);
     }
 
     bool applyValueMenuItem(juce::StringRef id, int selection, const std::vector<float>& values,
@@ -434,4 +507,6 @@ private:
     std::vector<std::unique_ptr<Entry>> entries_;
     std::map<juce::String, Entry*, std::less<>> byId_;
     std::unordered_map<const std::atomic<float>*, Entry*> byRaw_;
+    float copiedNorm_ = 0.0f;
+    bool hasCopiedNorm_ = false;
 };

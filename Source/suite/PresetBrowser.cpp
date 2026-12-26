@@ -9,6 +9,7 @@ constexpr int kConfirmMs = 3000;
 
 void styleField(juce::TextEditor& field, const Style& style, const juce::String& name, const juce::String& tip) {
     field.setName(name);
+    field.setTitle(name);
     field.setTooltip(tip);
     field.setMultiLine(false);
     field.setReturnKeyStartsNewLine(false);
@@ -18,7 +19,7 @@ void styleField(juce::TextEditor& field, const Style& style, const juce::String&
     field.setColour(juce::TextEditor::focusedOutlineColourId, style.accent);
     field.setFont(juce::FontOptions(16.0f));
     field.setJustification(juce::Justification::centredLeft);
-    field.setIndents(10, 0);
+    field.setBorder(juce::BorderSize<int>(1, 10, 1, 6));
 }
 
 } // namespace
@@ -39,7 +40,12 @@ PresetBrowser::PresetBrowser(PresetLibrary& library, Style style)
         if (dismiss_)
             dismiss_();
     };
-    search_.onEscapeKey = dismiss;
+    search_.onEscapeKey = [this] {
+        if (clearSearchIfNotEmpty())
+            return;
+        if (dismiss_)
+            dismiss_();
+    };
     name_.onEscapeKey = dismiss;
 
     for (auto* button : { &favoritesBtn_, &saveBtn_, &renameBtn_, &deleteBtn_ }) {
@@ -221,7 +227,7 @@ void PresetBrowser::paintListBoxItem(int row, juce::Graphics& g, int width, int 
 }
 
 void PresetBrowser::listBoxItemClicked(int row, const juce::MouseEvent& event) {
-    if (event.mods.isPopupMenu())
+    if (event.mods.isPopupMenu() || event.mods.isAltDown())
         return;
     if (event.x <= 36)
         toggleFavorite(row);
@@ -241,6 +247,14 @@ void PresetBrowser::disarm() {
     armed_ = nullptr;
     saveBtn_.setButtonText("Save");
     deleteBtn_.setButtonText("Delete");
+}
+
+bool PresetBrowser::clearSearchIfNotEmpty() {
+    if (search_.getText().isEmpty())
+        return false;
+    search_.clear();
+    applySearch();
+    return true;
 }
 
 void PresetBrowser::applySearch() { refresh(); }

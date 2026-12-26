@@ -78,6 +78,16 @@ struct LockMenuSpec {
     }
     constexpr int valFirstId = 20000;
     constexpr int valItemCount = 100;
+    constexpr int valActionBase = 30000;
+    constexpr int valActionStride = 10;
+    const auto addValueActions = [&](juce::PopupMenu& target, size_t index) {
+        const int base = valActionBase + static_cast<int>(index) * valActionStride;
+        target.addItem(base + 1, "Default");
+        target.addItem(base + 2, "Enter Value...");
+        target.addItem(base + 3, "Copy");
+        target.addItem(base + 4, "Paste", processor.midiCc.hasCopiedValue());
+        target.addSeparator();
+    };
     juce::PopupMenu midiCc;
     juce::PopupMenu valueMenu;
     spec.valueItems.resize(spec.itemParams.size());
@@ -87,6 +97,7 @@ struct LockMenuSpec {
         const int firstValId = valFirstId + static_cast<int>(index) * valItemCount;
         if (spec.itemParams.size() == 1) {
             processor.midiCc.addMenuItems(midiCc, id, firstId);
+            addValueActions(valueMenu, index);
             processor.midiCc.addValueMenuItems(valueMenu, id, spec.valueItems[index], firstValId);
             return;
         }
@@ -95,6 +106,7 @@ struct LockMenuSpec {
         processor.midiCc.addMenuItems(assignments, id, firstId);
         midiCc.addSubMenu(name, assignments);
         juce::PopupMenu values;
+        addValueActions(values, index);
         processor.midiCc.addValueMenuItems(values, id, spec.valueItems[index], firstValId);
         valueMenu.addSubMenu(name, values);
     });
@@ -154,27 +166,45 @@ void OpenHatterEditor::ContextMouseListener::mouseDown(const juce::MouseEvent& e
         return;
 
     spec.menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(event.eventComponent),
-                            [this, safe = juce::Component::SafePointer<juce::Component>(&root_),
+                            [proc = &processor_,
+                             safeRoot = juce::Component::SafePointer<juce::Component>(&root_),
+                             safeTarget = juce::Component::SafePointer<juce::Component>(event.eventComponent),
                              itemParams = std::move(spec.itemParams),
                              valueItems = std::move(spec.valueItems)](int result) {
-        if (safe == nullptr || result <= 0)
+        if (safeRoot == nullptr || result <= 0)
             return;
+        if (result >= 30000) {
+            const auto index = static_cast<size_t>((result - 30000) / 10);
+            const int action = (result - 30000) % 10;
+            if (index >= itemParams.size())
+                return;
+            const auto& id = itemParams[index];
+            if (action == 1) { proc->midiCc.resetParamToDefault(id); return; }
+            if (action == 2) {
+                juce::Component& anchor = safeTarget != nullptr ? *safeTarget : *safeRoot;
+                proc->midiCc.promptDirectValueEntry(id, anchor);
+                return;
+            }
+            if (action == 3) { proc->midiCc.copyParamValue(id); return; }
+            if (action == 4) { proc->midiCc.pasteParamValue(id); return; }
+            return;
+        }
         if (result >= 20000) {
             const auto index = static_cast<size_t>((result - 20000) / 100);
             if (index < itemParams.size())
-                processor_.midiCc.applyValueMenuItem(itemParams[index], result, valueItems[index],
-                                                     20000 + static_cast<int>(index) * 100);
+                proc->midiCc.applyValueMenuItem(itemParams[index], result, valueItems[index],
+                                                20000 + static_cast<int>(index) * 100);
             return;
         }
         if (result >= 10000) {
             const auto index = static_cast<size_t>((result - 10000) / 129);
             if (index < itemParams.size())
-                processor_.midiCc.applyMenuItem(itemParams[index], result, 10000 + static_cast<int>(index) * 129);
+                proc->midiCc.applyMenuItem(itemParams[index], result, 10000 + static_cast<int>(index) * 129);
             return;
         }
         if (static_cast<size_t>(result) <= itemParams.size()) {
             const auto& id = itemParams[static_cast<size_t>(result - 1)];
-            processor_.setParamLocked(id, !processor_.isParamLocked(id));
+            proc->setParamLocked(id, !proc->isParamLocked(id));
         }
     });
 }
@@ -341,6 +371,7 @@ OpenHatterEditor::OpenHatterEditor(OpenHatterProcessor& processorToEdit)
 
 OpenHatterEditor::~OpenHatterEditor() {
     stopTimer();
+    juce::PopupMenu::dismissAllActiveMenus();
     content_.removeMouseListener(&contextMouseListener_);
     setLookAndFeel(nullptr);
 }
@@ -493,6 +524,10 @@ void OpenHatterEditor::timerCallback() {
 
 bool OpenHatterEditor::keyPressed(const juce::KeyPress& key) {
     if (key == juce::KeyPress::escapeKey) {
+        if (patchBrowser_ != nullptr && patchBrowser_->isVisible() && patchBrowser_->clearSearchIfNotEmpty())
+            return true;
+        if (presetBrowser_.isVisible() && presetBrowser_.clearSearchIfNotEmpty())
+            return true;
         bool closed = false;
         if (patchBrowser_ != nullptr && patchBrowser_->isVisible()) { patchBrowser_->setVisible(false); closed = true; }
         if (settingsDialog_ != nullptr && settingsDialog_->isVisible()) { settingsDialog_->setVisible(false); closed = true; }
@@ -582,20 +617,26 @@ void OpenHatterEditor::togglePatchLibrary() {
         cb.onPastePatch = [this] { processor_.pastePatchFromClipboard(); syncPresetBox(); };
         cb.onImportFiles = [this] {
             fileChooser_ = std::make_unique<juce::FileChooser>("Import openHatter Presets / Pack", juce::File(), "*.xml;*.ohtpreset;*.fxp;*.zip");
+            const juce::Component::SafePointer<OpenHatterEditor> safeThis(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                                       | juce::FileBrowserComponent::canSelectMultipleItems,
-                [this](const juce::FileChooser& fc) {
-                    for (const auto& f : fc.getResults()) processor_.importPatchFile(f);
-                    syncPresetBox();
-                    if (patchBrowser_ != nullptr) patchBrowser_->reload();
+                [safeThis](const juce::FileChooser& fc) {
+                    if (safeThis == nullptr) return;
+                    std::ranges::for_each(fc.getResults(), [safeThis](const juce::File& f) {
+                        safeThis->processor_.importPatchFile(f);
+                    });
+                    safeThis->syncPresetBox();
+                    if (safeThis->patchBrowser_ != nullptr) safeThis->patchBrowser_->reload();
                 });
         };
         cb.onExportZip = [this] {
             fileChooser_ = std::make_unique<juce::FileChooser>("Export openHatter Patch Pack (.zip)", juce::File(), "*.zip");
+            const juce::Component::SafePointer<OpenHatterEditor> safeThis(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser& fc) {
+                [safeThis](const juce::FileChooser& fc) {
+                    if (safeThis == nullptr) return;
                     const auto dest = fc.getResult();
-                    if (dest != juce::File()) processor_.exportPatchPackZip(dest);
+                    if (dest != juce::File()) safeThis->processor_.exportPatchPackZip(dest);
                 });
         };
         cb.onCreateUserBank = [this](const juce::String& n) {

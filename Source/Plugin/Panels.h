@@ -164,6 +164,7 @@ private:
 class PeakMeter final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer {
 public:
     explicit PeakMeter(std::atomic<float>& peak);
+    ~PeakMeter() override;
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& event) override;
     // The loudest sample since the last read.

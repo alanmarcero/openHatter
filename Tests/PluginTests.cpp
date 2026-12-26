@@ -2584,3 +2584,85 @@ TEST_CASE("Extended Settings shows only the settings openHatter reads", "[suite]
         CHECK_FALSE(shown.contains(unread));
     }
 }
+
+TEST_CASE("All four tabs in Essential and Advanced mode fit without label truncation across min, default, and max bounds",
+          "[plugin][ui][layout]") {
+    OpenHatterProcessor processor;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    REQUIRE(editor != nullptr);
+
+    for (const auto [w, h] : std::array<std::pair<int, int>, 3>{ { { 900, 700 }, { 1080, 960 }, { 1600, 1280 } } }) {
+        editor->setSize(w, h);
+        for (const bool advanced : { false, true }) {
+            auto* advBtn = findButton(*editor, "Advanced controls");
+            REQUIRE(advBtn != nullptr);
+            if (advBtn->getToggleState() != advanced)
+                click(*advBtn);
+            for (const char* tabName : { "Hat", "Layers", "Pattern", "Effects" }) {
+                CAPTURE(w, h, advanced, tabName);
+                auto* tab = findButton(*editor, tabName);
+                REQUIRE(tab != nullptr);
+                click(*tab);
+                std::vector<juce::Rectangle<int>> targets;
+                checkVisibleControls(*editor, *editor, targets);
+                if (juce::String(tabName) == "Hat" && w == 900) {
+                    const auto knobLabels = findAll(*editor, true, [](juce::Component& c) {
+                        auto* lbl = dynamic_cast<juce::Label*>(&c);
+                        return lbl != nullptr && dynamic_cast<openhatter::ui::Knob*>(c.getParentComponent()) != nullptr;
+                    });
+                    for (auto* comp : knobLabels) {
+                        auto* lbl = dynamic_cast<juce::Label*>(comp);
+                        const auto area = lbl->getBorderSize().subtractedFrom(lbl->getLocalBounds());
+                        INFO(lbl->getText() << " width=" << area.getWidth());
+                        CHECK(juce::GlyphArrangement::getStringWidth(lbl->getFont(), lbl->getText())
+                              <= static_cast<float>(area.getWidth()) + 1.0f);
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Value submenu includes direct entry actions and 0.0 dB while Alt-drag on Drag WAV never exports",
+          "[plugin][ui][menus][drag]") {
+    OpenHatterProcessor processor;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    auto* hatEditor = dynamic_cast<OpenHatterEditor*>(editor.get());
+    REQUIRE(hatEditor != nullptr);
+
+    const auto menu = hatEditor->buildLockMenuForParam(openhatter::params::kOutputGain);
+    CHECK(menu.getNumItems() == 3);
+    juce::PopupMenu::MenuItemIterator top(menu);
+    const juce::PopupMenu* valueSub = nullptr;
+    while (top.next()) {
+        if (top.getItem().text == "Value")
+            valueSub = top.getItem().subMenu.get();
+    }
+    REQUIRE(valueSub != nullptr);
+    juce::StringArray valueTexts;
+    juce::PopupMenu::MenuItemIterator sub(*valueSub);
+    while (sub.next())
+        valueTexts.add(sub.getItem().text);
+    CHECK(valueTexts.contains("Default"));
+    CHECK(valueTexts.contains("Enter Value..."));
+    CHECK(valueTexts.contains("Copy"));
+    CHECK(valueTexts.contains("Paste"));
+    CHECK(valueTexts.contains("0.0 dB"));
+
+    int exported = 0;
+    suite::WavDragButton dragBtn([&] {
+        ++exported;
+        return juce::File();
+    });
+    dragBtn.setBounds(0, 0, 96, 36);
+    const auto now = juce::Time::getCurrentTime();
+    const auto altMods = juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier;
+    const juce::MouseEvent down(juce::Desktop::getInstance().getMainMouseSource(), { 10.0f, 10.0f }, altMods,
+                                1, 0, 0, 0, 0, &dragBtn, &dragBtn, now, { 10.0f, 10.0f }, now, 1, false);
+    const juce::MouseEvent drag(juce::Desktop::getInstance().getMainMouseSource(), { 32.0f, 10.0f }, altMods,
+                                1, 0, 0, 0, 0, &dragBtn, &dragBtn, now, { 10.0f, 10.0f }, now, 1, false);
+    dragBtn.mouseDown(down);
+    dragBtn.mouseDrag(drag);
+    dragBtn.mouseUp(drag);
+    CHECK(exported == 0);
+}

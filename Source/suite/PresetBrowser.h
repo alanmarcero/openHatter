@@ -20,6 +20,7 @@ public:
     void setSaved(std::function<void(const juce::String& name)> callback);
     void refresh();
     void disarm();
+    bool clearSearchIfNotEmpty();
     [[nodiscard]] int rowCount() const noexcept { return static_cast<int>(rows_.size()); }
     [[nodiscard]] const std::vector<PresetEntry>& rows() const noexcept { return rows_; }
 
