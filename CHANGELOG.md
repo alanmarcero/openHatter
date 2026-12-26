@@ -1,5 +1,11 @@
 # Changelog
 
+## v4.10.4
+
+- Eliminated `900x700` minimum-size `Limiter ceiling`, `Limiter release`, and `Output gain` label truncation and responsive readout crowding, and refreshed README screenshots.
+- Added `Default`, `Enter Value...`, `0.0 dB`, `Copy`, and `Paste` to the right-click `Value` submenu, fixed `Cb2`/`B#1` note parsing, and hid the unbound `.syx` export button.
+- Cleared active MIDI CC overrides when resetting at default, stopped `PeakMeter` timers on teardown, and cleaned temporary WAV drag files.
+
 ## v4.10.3
 
 - The hats keep their 48 kHz level and tone at 88.2 kHz and above. At 192 kHz program 0 was 1.5 dB louder and brighter, because the sizzle drive and the drive mix changed with the sample rate.
