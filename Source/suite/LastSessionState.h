@@ -238,6 +238,9 @@ public:
             || exeLower.contains("lv2_helper")
             || exeLower == "auval"
             || exeLower == "auvaltool"
+            || exeLower == "python"
+            || exeLower == "python3"
+            || exeLower == "pythonw"
             || exeLower.contains("pluginval")
             || exeLower.contains("vst3plugintesthost");
     }

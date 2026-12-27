@@ -8,7 +8,7 @@ A tunable spun-bronze and air hi-hat synthesizer plugin for electronic and tranc
 
 ## Features
 
-openHatter synthesizes closed ticks, off-beat open hats, rides, and held cymbal washes across four editor views (`Hat`, `Layers`, `Pattern`, and `Effects`) with an `Advanced controls` toggle for extended shaping parameters.
+openHatter synthesizes closed ticks, off-beat open hats, rides, and held cymbal washes with 24-voice polyphony across four editor views (`Hat`, `Layers`, `Pattern`, and `Effects`) with an `Advanced controls` toggle for extended shaping parameters.
 
 The `Hat` view displays an animated off-beat cymbal synchronized to the host clock (138 BPM in standalone), live Air and Body decay meters, a MIDI input monitor, the draggable ADSR `Amplitude envelope`, and the master `Output` strip. Select `One-shot` to play natural tails (release capped at 800 ms) or `Hold notes` to sustain until a matching MIDI note-off (release up to 20 s).
 

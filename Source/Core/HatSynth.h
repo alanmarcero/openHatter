@@ -220,6 +220,7 @@ public:
         channels_[0].prng = source.channels_[0].prng;
         channels_[1].prng = source.channels_[1].prng;
     }
+    void seedVoice(uint64_t voiceIndex) noexcept;
 
 private:
     static constexpr size_t kBronzeModeCount = 14;

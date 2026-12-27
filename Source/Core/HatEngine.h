@@ -92,6 +92,7 @@ private:
 class HatEngine {
 public:
     static constexpr int kLatencySamples = 0;
+    static constexpr int kMaxVoices = 24;
 
     void prepare(double sampleRate);
     void reset() noexcept;
@@ -123,6 +124,7 @@ public:
     [[nodiscard]] bool isReversing() const noexcept { return isReversing_; }
     [[nodiscard]] uint64_t reverseCallbackWorkUnits() const noexcept { return reverseCallbackWorkUnits_; }
     [[nodiscard]] uint32_t reversePreviewRenderCount() const noexcept { return reversePreviewRenderCount_; }
+    [[nodiscard]] int activeVoiceCount() const noexcept;
 
 private:
     void triggerHat(
@@ -139,7 +141,18 @@ private:
     double sampleRate_ = 48000.0;
     double fallbackPpq_ = 0.0;
 
-    HatSynth synth_;
+    struct VoiceSlot {
+        HatSynth synth;
+        uint64_t triggerOrder = 0;
+        int midiNote = -1;
+        int midiChannel = 0;
+        bool fullAdsr = false;
+        bool releasing = false;
+        bool sustainedNoteOff = false;
+    };
+
+    std::vector<VoiceSlot> voices_{ static_cast<size_t>(kMaxVoices) };
+    size_t lastTriggeredVoice_ = 0;
     DistortionShaper distL_;
     DistortionShaper distR_;
     ThreeBandEq eq_;
@@ -184,9 +197,6 @@ private:
     float masterGain_ = -1.0f;
     float ccBrightness_ = 1.0f;
     bool sustainDown_ = false;
-    bool sustainedNoteOffPending_ = false;
-    int sustainedNoteNumber_ = 66;
-    int sustainedNoteChannel_ = 1;
 
     // Metrics for GUI animation
     float currentPeak_ = 0.0f;

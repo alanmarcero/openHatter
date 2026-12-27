@@ -544,12 +544,11 @@ TEST_CASE("Full ADSR note-off matches both MIDI note and channel", "[plugin][mid
     juce::AudioBuffer<float> buffer(2, 512);
     juce::AudioBuffer<float> referenceBuffer(2, 512);
     juce::MidiBuffer midi;
-    midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(110)), 0);
-    midi.addEvent(juce::MidiMessage::noteOn(2, 60, static_cast<juce::uint8>(110)), 64);
+    midi.addEvent(juce::MidiMessage::noteOn(2, 60, static_cast<juce::uint8>(110)), 0);
     midi.addEvent(juce::MidiMessage::noteOff(1, 60), 128);
+    midi.addEvent(juce::MidiMessage::noteOff(2, 61), 128);
     juce::MidiBuffer referenceMidi;
-    referenceMidi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(110)), 0);
-    referenceMidi.addEvent(juce::MidiMessage::noteOn(2, 60, static_cast<juce::uint8>(110)), 64);
+    referenceMidi.addEvent(juce::MidiMessage::noteOn(2, 60, static_cast<juce::uint8>(110)), 0);
     processor.processBlock(buffer, midi);
     reference.processBlock(referenceBuffer, referenceMidi);
 
@@ -557,6 +556,30 @@ TEST_CASE("Full ADSR note-off matches both MIDI note and channel", "[plugin][mid
                        referenceBuffer.getReadPointer(0) + 128));
     REQUIRE(std::equal(buffer.getReadPointer(1) + 128, buffer.getReadPointer(1) + 512,
                        referenceBuffer.getReadPointer(1) + 128));
+
+    // Releasing channel 1 leaves channel 2's same-pitch voice sounding until channel 2 releases.
+    OpenHatterProcessor poly;
+    setValue(poly, "amp_enabled", 1.0f);
+    setValue(poly, openhatter::params::kAmpAttack, 0.05f);
+    setValue(poly, openhatter::params::kAmpDecay, 1.0f);
+    setValue(poly, openhatter::params::kAmpSustain, 1.0f);
+    setValue(poly, openhatter::params::kAmpRelease, 0.0f);
+    setValue(poly, openhatter::params::kReverbMix, 0.0f);
+    setValue(poly, openhatter::params::kDistMix, 0.0f);
+    setValue(poly, openhatter::params::kCompMix, 0.0f);
+    setValue(poly, openhatter::params::kLimiterEnabled, 0.0f);
+    poly.prepareToPlay(48000.0, 512);
+
+    juce::AudioBuffer<float> polyBuffer(2, 512);
+    juce::MidiBuffer polyMidi;
+    polyMidi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(110)), 0);
+    polyMidi.addEvent(juce::MidiMessage::noteOn(2, 60, static_cast<juce::uint8>(110)), 64);
+    polyMidi.addEvent(juce::MidiMessage::noteOff(1, 60), 128);
+    polyMidi.addEvent(juce::MidiMessage::noteOff(2, 60), 256);
+    poly.processBlock(polyBuffer, polyMidi);
+
+    REQUIRE(polyBuffer.getMagnitude(0, 128, 128) > 0.001f);
+    REQUIRE(polyBuffer.getMagnitude(0, 256, 256) < 1.0e-8f);
 }
 
 TEST_CASE("Pitch bend and sustain land on their sample at any block size", "[plugin][midi]") {

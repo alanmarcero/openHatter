@@ -440,6 +440,19 @@ void HatSynth::reset() noexcept {
     reverb_.reset();
 }
 
+void HatSynth::seedVoice(uint64_t voiceIndex) noexcept {
+    if (voiceIndex == 0ULL) return;
+    const auto mix = [](uint64_t value) noexcept {
+        value += 0x9E3779B97F4A7C15ULL;
+        value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        value = (value ^ (value >> 27)) * 0x94D049BB133111EBULL;
+        return value ^ (value >> 31);
+    };
+    burstPrng_ = mix(0x9E3779B97F4A7C15ULL ^ (voiceIndex * 3ULL + 1ULL));
+    channels_[0].prng = mix(0x853C49E6748FEA9BULL ^ (voiceIndex * 3ULL + 2ULL));
+    channels_[1].prng = mix(0xDA3E39CB94B95BDBULL ^ (voiceIndex * 3ULL + 3ULL));
+}
+
 float HatSynth::trackedPitchRatio(const HatSynthSettings& settings) const noexcept {
     const float track = std::clamp(settings.keyTracking, 0.0f, 1.0f);
     const float keyRatio = track <= 0.0001f ? 1.0f : std::pow(midiPitchRatio_, track);

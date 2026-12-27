@@ -542,3 +542,70 @@ TEST_CASE("An output gain step ramps instead of jumping", "[core][engine][gain]"
     REQUIRE(std::abs(steady[1400]) > 1.0e-4f);
     for (size_t i = 1400; i < 1408; ++i) CHECK(std::abs(stepped[i] - steady[i] * boost) < 1.0e-5f);
 }
+
+TEST_CASE("HatEngine plays 24 simultaneous voices without allocation and chokes all voices on CC 123",
+          "[core][engine][polyphony][realtime]") {
+    static_assert(HatEngine::kMaxVoices == 24);
+    HatEngine singleEngine;
+    HatEngine polyEngine;
+    singleEngine.prepare(48000.0);
+    polyEngine.prepare(48000.0);
+
+    EngineSettings settings;
+    settings.effects.compressor.mix = 0.0f;
+    settings.effects.limiter.enabled = false;
+    const Transport transport;
+
+    std::array<MidiTrigger, static_cast<size_t>(HatEngine::kMaxVoices)> chord{};
+    std::ranges::for_each(std::views::iota(0, HatEngine::kMaxVoices), [&](int voiceIndex) {
+        chord[static_cast<size_t>(voiceIndex)] = {
+            .sampleOffset = 0,
+            .noteNumber = 48 + voiceIndex,
+            .velocity = 0.8f,
+            .audition = false,
+            .midiChannel = 1
+        };
+    });
+
+    constexpr int blockSamples = 1024;
+    std::vector<float> singleLeft(blockSamples, 0.0f);
+    std::vector<float> singleRight(blockSamples, 0.0f);
+    float* singleChannels[2] = { singleLeft.data(), singleRight.data() };
+    singleEngine.process(settings, transport, std::span<const MidiTrigger>(chord.data(), 1), singleChannels, 2, blockSamples);
+
+    std::vector<float> polyLeft(blockSamples, 0.0f);
+    std::vector<float> polyRight(blockSamples, 0.0f);
+    float* polyChannels[2] = { polyLeft.data(), polyRight.data() };
+
+    callbackAllocations.store(0, std::memory_order_relaxed);
+    countCallbackAllocations = true;
+    polyEngine.process(settings, transport, chord, polyChannels, 2, blockSamples);
+    countCallbackAllocations = false;
+
+    REQUIRE(callbackAllocations.load(std::memory_order_relaxed) == 0);
+    REQUIRE(polyEngine.activeVoiceCount() == HatEngine::kMaxVoices);
+    REQUIRE(std::ranges::all_of(polyLeft, [](float s) { return std::isfinite(s); }));
+    REQUIRE(std::ranges::all_of(polyRight, [](float s) { return std::isfinite(s); }));
+
+    const double singleEnergy = std::inner_product(singleLeft.begin(), singleLeft.end(), singleLeft.begin(), 0.0);
+    const double polyEnergy = std::inner_product(polyLeft.begin(), polyLeft.end(), polyLeft.begin(), 0.0);
+    REQUIRE(singleEnergy > 0.01);
+    REQUIRE(polyEnergy > singleEnergy * 4.0);
+
+    const std::array<MidiTrigger, 1> overflowNote{{
+        { .sampleOffset = 0, .noteNumber = 84, .velocity = 0.8f, .midiChannel = 1 }
+    }};
+    callbackAllocations.store(0, std::memory_order_relaxed);
+    countCallbackAllocations = true;
+    polyEngine.process(settings, transport, overflowNote, polyChannels, 2, blockSamples);
+    countCallbackAllocations = false;
+    REQUIRE(callbackAllocations.load(std::memory_order_relaxed) == 0);
+    REQUIRE(polyEngine.activeVoiceCount() == HatEngine::kMaxVoices);
+
+    const std::array<MidiCcEvent, 1> chokeAll{{
+        { .sampleOffset = 0, .controller = 123, .value = 0 }
+    }};
+    polyEngine.process(settings, transport, {}, polyChannels, 2, blockSamples, chokeAll);
+    REQUIRE(polyEngine.activeVoiceCount() == 0);
+    REQUIRE(std::ranges::all_of(polyLeft.begin() + 512, polyLeft.end(), [](float s) { return std::abs(s) < 1.0e-6f; }));
+}

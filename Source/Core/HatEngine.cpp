@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
+#include <ranges>
 
 namespace openhatter::core {
 
@@ -182,7 +184,12 @@ bool HatWavCache::fromWavBytes(const std::vector<uint8_t>& wavBytes) {
 
 void HatEngine::prepare(double sampleRate) {
     sampleRate_ = sampleRate;
-    synth_.prepare(sampleRate);
+    if (voices_.size() != static_cast<size_t>(kMaxVoices))
+        voices_.resize(static_cast<size_t>(kMaxVoices));
+    std::ranges::for_each(std::views::iota(size_t{ 0 }, voices_.size()), [&](size_t idx) {
+        voices_[idx].synth.seedVoice(static_cast<uint64_t>(idx));
+        voices_[idx].synth.prepare(sampleRate);
+    });
     distL_.reset();
     distR_.reset();
     eq_.prepare(sampleRate);
@@ -200,7 +207,16 @@ void HatEngine::prepare(double sampleRate) {
 }
 
 void HatEngine::reset() noexcept {
-    synth_.reset();
+    std::ranges::for_each(voices_, [](VoiceSlot& slot) {
+        slot.synth.reset();
+        slot.triggerOrder = 0;
+        slot.midiNote = -1;
+        slot.midiChannel = 0;
+        slot.fullAdsr = false;
+        slot.releasing = false;
+        slot.sustainedNoteOff = false;
+    });
+    lastTriggeredVoice_ = 0;
     distL_.reset();
     distR_.reset();
     eq_.reset();
@@ -236,11 +252,19 @@ void HatEngine::reset() noexcept {
     ccBrightness_ = 1.0f;
     masterGain_ = -1.0f;
     sustainDown_ = false;
-    sustainedNoteOffPending_ = false;
 }
 
 void HatEngine::panic() noexcept {
-    synth_.reset();
+    std::ranges::for_each(voices_, [](VoiceSlot& slot) {
+        slot.synth.reset();
+        slot.triggerOrder = 0;
+        slot.midiNote = -1;
+        slot.midiChannel = 0;
+        slot.fullAdsr = false;
+        slot.releasing = false;
+        slot.sustainedNoteOff = false;
+    });
+    lastTriggeredVoice_ = 0;
     distL_.reset();
     distR_.reset();
     eq_.reset();
@@ -258,37 +282,44 @@ void HatEngine::panic() noexcept {
     rollActive_ = false;
     rollFullAdsrActive_ = false;
     sustainDown_ = false;
-    sustainedNoteOffPending_ = false;
     currentPeak_ = 0.0f;
     currentHatProgress_ = 1.0f;
 }
 
-void HatEngine::allNotesOff(const EngineSettings& settings) noexcept {
+void HatEngine::allNotesOff(const EngineSettings&) noexcept {
     rollActive_ = false;
     rollFullAdsrActive_ = false;
     sustainDown_ = false;
-    sustainedNoteOffPending_ = false;
-    if (settings.synth.fullAdsrEnabled) {
-        if (sustainedNoteOffPending_)
-            synth_.noteOff(sustainedNoteNumber_, sustainedNoteChannel_, settings.synth);
-        else
-            synth_.choke();
-    } else {
-        synth_.choke();
-    }
+    std::ranges::for_each(voices_, [](VoiceSlot& slot) {
+        slot.sustainedNoteOff = false;
+        if (slot.synth.isPlaying()) {
+            slot.releasing = true;
+            slot.synth.choke();
+        }
+    });
 }
 
 void HatEngine::setSustain(bool down, const EngineSettings& settings) noexcept {
     sustainDown_ = down;
-    if (!down && sustainedNoteOffPending_) {
-        sustainedNoteOffPending_ = false;
-        synth_.noteOff(sustainedNoteNumber_, sustainedNoteChannel_, settings.synth);
-    }
+    if (down) return;
+    std::ranges::for_each(voices_, [&](VoiceSlot& slot) {
+        if (!slot.sustainedNoteOff) return;
+        slot.sustainedNoteOff = false;
+        if (!slot.synth.isPlaying() || slot.releasing) return;
+        slot.releasing = true;
+        slot.synth.noteOff(slot.midiNote, slot.midiChannel, settings.synth);
+    });
+}
+
+int HatEngine::activeVoiceCount() const noexcept {
+    return static_cast<int>(std::ranges::count_if(voices_, [](const VoiceSlot& slot) {
+        return slot.synth.isPlaying();
+    }));
 }
 
 void HatEngine::lockCurrentHat(const EngineSettings& settings) {
     std::vector<float> dryL, dryR;
-    synth_.renderBlock(dryL, dryR, settings.synth);
+    voices_[0].synth.renderBlock(dryL, dryR, settings.synth);
 
     std::vector<float> renderedL(dryL.size());
     std::vector<float> renderedR(dryR.size());
@@ -351,11 +382,21 @@ void HatEngine::triggerHat(
     triggerSerial_++;
     currentHatProgress_ = 0.0f;
 
+    auto chosen = std::ranges::find_if(voices_, [](const VoiceSlot& slot) { return !slot.synth.isPlaying(); });
+    if (chosen == voices_.end()) {
+        chosen = std::ranges::min_element(voices_, [](const VoiceSlot& lhs, const VoiceSlot& rhs) {
+            if (lhs.releasing != rhs.releasing) return lhs.releasing;
+            return lhs.triggerOrder < rhs.triggerOrder;
+        });
+    }
+    lastTriggeredVoice_ = static_cast<size_t>(std::distance(voices_.begin(), chosen));
+    VoiceSlot& slot = *chosen;
+
     const bool engageReverse = shouldTriggerReverse(settings.effects.reverseMode, reverseCue, samplePpq, beatsPerBar);
     const bool cacheReversePreview = settings.effects.reverseMode != ReverseSyncMode::Off
         && cacheIncomingHit && (engageReverse || settings.rollEnabled);
     if (cacheReversePreview) {
-        reversePreviewSynth_.copyRandomStateFrom(synth_);
+        reversePreviewSynth_.copyRandomStateFrom(slot.synth);
         reversePreviewSamples_ = reversePreviewSynth_.renderMidiBlock(
             std::span<float>(reversePreviewL_), std::span<float>(reversePreviewR_),
             settings.synth, velocity, midiNoteNumber);
@@ -375,7 +416,13 @@ void HatEngine::triggerHat(
             ++reverseCallbackWorkUnits_;
     }
 
-    synth_.triggerMidi(settings.synth, velocity, midiNoteNumber, midiChannel);
+    slot.synth.triggerMidi(settings.synth, velocity, midiNoteNumber, midiChannel);
+    slot.triggerOrder = triggerSerial_;
+    slot.midiNote = std::clamp(midiNoteNumber, 0, 127);
+    slot.midiChannel = std::clamp(midiChannel, 1, 16);
+    slot.fullAdsr = settings.synth.fullAdsrEnabled;
+    slot.releasing = false;
+    slot.sustainedNoteOff = false;
 }
 
 void HatEngine::process(
@@ -419,6 +466,10 @@ void HatEngine::process(
     float blockPeak = 0.0f;
     const float outputGain = dbToLin(settings.effects.outputGainDb);
     const float gainStep = static_cast<float>(1.0 / (0.005 * sampleRate_));
+    auto activeSynthSettings = settings.synth;
+    if (std::abs(ccBrightness_ - 1.0f) > 0.001f) {
+        activeSynthSettings.noiseLPF = std::clamp(settings.synth.noiseLPF * ccBrightness_, 800.0f, 20000.0f);
+    }
 
     for (int sample = 0; sample < numSamples; ++sample) {
         while (ccIdx < static_cast<int>(controlChanges.size()) && controlChanges[ccIdx].sampleOffset <= sample) {
@@ -427,6 +478,9 @@ void HatEngine::process(
                 ccVolume_ = static_cast<float>(cc.value) / 127.0f;
             } else if (cc.controller == 74 && settings.useLegacyCcBrightness) {
                 ccBrightness_ = static_cast<float>(cc.value) / 127.0f;
+                activeSynthSettings.noiseLPF = settings.synth.noiseLPF;
+                if (std::abs(ccBrightness_ - 1.0f) > 0.001f)
+                    activeSynthSettings.noiseLPF = std::clamp(settings.synth.noiseLPF * ccBrightness_, 800.0f, 20000.0f);
             } else if (cc.controller == 120) {
                 panic();
             } else if (cc.controller == 123) {
@@ -434,6 +488,7 @@ void HatEngine::process(
             } else if (cc.controller == 121) {
                 ccVolume_ = 1.0f;
                 ccBrightness_ = 1.0f;
+                activeSynthSettings.noiseLPF = settings.synth.noiseLPF;
                 setSustain(false, settings);
             }
         }
@@ -441,15 +496,20 @@ void HatEngine::process(
         while (triggerIdx < static_cast<int>(midiTriggers.size()) && midiTriggers[triggerIdx].sampleOffset <= sample) {
             const auto& trig = midiTriggers[triggerIdx++];
             if (trig.noteOff) {
-                if (sustainDown_ && settings.synth.fullAdsrEnabled) {
-                    sustainedNoteOffPending_ = true;
-                    sustainedNoteNumber_ = trig.noteNumber;
-                    sustainedNoteChannel_ = trig.midiChannel;
-                } else {
-                    synth_.noteOff(trig.noteNumber, trig.midiChannel, settings.synth);
-                }
-                if (rollFullAdsrActive_ && trig.noteNumber == rollNoteNumber_
-                    && trig.midiChannel == rollMidiChannel_)
+                const int targetNote = std::clamp(trig.noteNumber, 0, 127);
+                const int targetChannel = std::clamp(trig.midiChannel, 1, 16);
+                std::ranges::for_each(voices_, [&](VoiceSlot& slot) {
+                    if (!slot.synth.isPlaying() || !slot.fullAdsr || slot.releasing) return;
+                    if (slot.midiNote != targetNote || slot.midiChannel != targetChannel) return;
+                    if (sustainDown_) {
+                        slot.sustainedNoteOff = true;
+                        return;
+                    }
+                    slot.releasing = true;
+                    slot.synth.noteOff(targetNote, targetChannel, settings.synth);
+                });
+                if (rollFullAdsrActive_ && targetNote == rollNoteNumber_
+                    && targetChannel == rollMidiChannel_)
                     rollActive_ = false;
                 continue;
             }
@@ -485,35 +545,52 @@ void HatEngine::process(
 
         float sL = 0.0f;
         float sR = 0.0f;
-        if (synth_.isPlaying()) {
-            auto activeSettings = settings.synth;
-            if (std::abs(ccBrightness_ - 1.0f) > 0.001f) {
-                activeSettings.noiseLPF = std::clamp(settings.synth.noiseLPF * ccBrightness_, 800.0f, 20000.0f);
-            }
-            const auto layers = synth_.processSampleLayers(activeSettings);
-            sL = layers.output.left;
-            sR = layers.output.right;
-            currentHatProgress_ = synth_.getEnvelopeProgress();
+        float airL = 0.0f;
+        float airR = 0.0f;
+        float chickL = 0.0f;
+        float chickR = 0.0f;
+        float revL = 0.0f;
+        float revR = 0.0f;
+        bool anyPlaying = false;
+        float freshestProgress = 1.0f;
 
+        std::ranges::for_each(voices_, [&](VoiceSlot& slot) {
+            if (!slot.synth.isPlaying()) return;
+            anyPlaying = true;
+            const auto layers = slot.synth.processSampleLayers(activeSynthSettings);
+            sL += layers.output.left;
+            sR += layers.output.right;
             if (layerOutputs != nullptr) {
-                if (layerOutputs->airLeft != nullptr) layerOutputs->airLeft[sample] = layers.air.left * masterGain;
-                if (layerOutputs->airRight != nullptr) layerOutputs->airRight[sample] = layers.air.right * masterGain;
-                if (layerOutputs->chickLeft != nullptr) layerOutputs->chickLeft[sample] = layers.chick.left * masterGain;
-                if (layerOutputs->chickRight != nullptr) layerOutputs->chickRight[sample] = layers.chick.right * masterGain;
-                if (layerOutputs->reverbLeft != nullptr) layerOutputs->reverbLeft[sample] = layers.reverb.left * masterGain;
-                if (layerOutputs->reverbRight != nullptr) layerOutputs->reverbRight[sample] = layers.reverb.right * masterGain;
+                airL += layers.air.left;
+                airR += layers.air.right;
+                chickL += layers.chick.left;
+                chickR += layers.chick.right;
+                revL += layers.reverb.left;
+                revR += layers.reverb.right;
             }
-        } else {
-            currentHatProgress_ = 1.0f;
+            if (!slot.synth.isPlaying()) {
+                slot.releasing = false;
+                slot.sustainedNoteOff = false;
+                return;
+            }
+            freshestProgress = std::min(freshestProgress, slot.synth.getEnvelopeProgress());
+        });
+
+        currentHatProgress_ = 1.0f;
+        if (anyPlaying) {
+            currentHatProgress_ = freshestProgress;
+            const auto& latest = voices_[lastTriggeredVoice_].synth;
+            if (latest.isPlaying())
+                currentHatProgress_ = latest.getEnvelopeProgress();
         }
 
-        if (layerOutputs != nullptr && !synth_.isPlaying()) {
-            if (layerOutputs->airLeft != nullptr) layerOutputs->airLeft[sample] = 0.0f;
-            if (layerOutputs->airRight != nullptr) layerOutputs->airRight[sample] = 0.0f;
-            if (layerOutputs->chickLeft != nullptr) layerOutputs->chickLeft[sample] = 0.0f;
-            if (layerOutputs->chickRight != nullptr) layerOutputs->chickRight[sample] = 0.0f;
-            if (layerOutputs->reverbLeft != nullptr) layerOutputs->reverbLeft[sample] = 0.0f;
-            if (layerOutputs->reverbRight != nullptr) layerOutputs->reverbRight[sample] = 0.0f;
+        if (layerOutputs != nullptr) {
+            if (layerOutputs->airLeft != nullptr) layerOutputs->airLeft[sample] = airL * masterGain;
+            if (layerOutputs->airRight != nullptr) layerOutputs->airRight[sample] = airR * masterGain;
+            if (layerOutputs->chickLeft != nullptr) layerOutputs->chickLeft[sample] = chickL * masterGain;
+            if (layerOutputs->chickRight != nullptr) layerOutputs->chickRight[sample] = chickR * masterGain;
+            if (layerOutputs->reverbLeft != nullptr) layerOutputs->reverbLeft[sample] = revL * masterGain;
+            if (layerOutputs->reverbRight != nullptr) layerOutputs->reverbRight[sample] = revR * masterGain;
         }
 
         if (reversePlayHead_ >= 0 && reversePlayHead_ < reverseDuration_) {

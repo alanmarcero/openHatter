@@ -1,5 +1,11 @@
 # Changelog
 
+## v4.10.5
+
+- Expanded `HatEngine` from single-voice playback to 24-voice polyphony with deterministic per-voice noise decorrelation, per-voice Full ADSR note-off and sustain pedal tracking, release-first voice stealing, and all-voice CC 123 choking.
+- Excluded Python helper processes (`python`, `python3`, `pythonw`) from overwriting `LastSessionState`.
+- Added a Windows CI assertion verifying the built VST3 binary exists and is non-empty before `pluginval` validation and packaging.
+
 ## v4.10.4
 
 - Eliminated `900x700` minimum-size `Limiter ceiling`, `Limiter release`, and `Output gain` label truncation and responsive readout crowding, and refreshed README screenshots.
