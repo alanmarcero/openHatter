@@ -1,5 +1,9 @@
 # Changelog
 
+## v4.10.6
+
+- Moved the plugin version readout from the top-left header to the bottom-right corner of the hover info bar.
+
 ## v4.10.5
 
 - Expanded `HatEngine` from single-voice playback to 24-voice polyphony with deterministic per-voice noise decorrelation, per-voice Full ADSR note-off and sustain pedal tracking, release-first voice stealing, and all-voice CC 123 choking.

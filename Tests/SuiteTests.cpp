@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "PresetBrowser.h"
 #include "PresetLibrary.h"
+#include "SuiteToolbar.h"
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
 
@@ -301,4 +302,9 @@ TEST_CASE("Crash recovery checks the file the Standalone app saves", "[suite][se
     CHECK(suite::LastSessionState::standaloneSettingsFile()
           == juce::File("~/Library/Application Support/" JucePlugin_Name ".settings"));
 #endif
+}
+
+TEST_CASE("HoverInfoBar defaults to the plugin version string", "[suite][hoverbar]") {
+    suite::HoverInfoBar bar;
+    CHECK(bar.versionText() == "v" JucePlugin_VersionString);
 }
