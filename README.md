@@ -2,7 +2,7 @@
 
 A tunable spun-bronze and air hi-hat synthesizer plugin for electronic and trance drums, combining a 10-model air engine, modal bronze shell resonators, and pitch-tracking stick strikes.
 
-[Download latest release](https://github.com/alanmarcero/openHatter/releases/latest) | [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins](https://alanmarcero.com/plugins)
+[Download latest release](https://github.com/alanmarcero/openHatter/releases/latest) | [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager/releases/latest) | [All plugins](https://alanmarcero.com/plugins)
 
 ![openHatter](docs/screenshots/preview.png)
 
@@ -45,7 +45,7 @@ Effects view with Exciter, Dynamics, and Space panels:
 
 ## Installation
 
-Install with [OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) (recommended) to download and place plugin binaries automatically.
+Install with [OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager/releases/latest) (recommended) to download and place plugin binaries automatically.
 
 For manual installation on Windows x64, download `openHatter-Windows.zip` from the [latest GitHub Release](https://github.com/alanmarcero/openHatter/releases/latest), extract it, and copy the formats you use into standard system plugin directories:
 
