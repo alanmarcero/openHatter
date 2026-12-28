@@ -1,6 +1,6 @@
 # Native openHatter editor
 
-The editor opens at 1060 × 904 and can be resized. These captures come from the JUCE editor. The Hat page shows a MIDI F♯4 at velocity 104. Its layered cymbal is a bundled SVG animated from the musical clock. The Envelope capture shows a held voice with a 20-second release.
+The editor opens at 1060 × 904 and can be resized. These captures come from the JUCE editor. The Hat page shows the C3 base note (MIDI 60) at velocity 104. Its layered cymbal is a bundled SVG animated from the musical clock. The Envelope capture shows a held voice with a 20-second release.
 
 ![Hat page](../assets/openHatter-hat.png)
 

@@ -468,7 +468,7 @@ void HatSynth::trigger(const HatSynthSettings& settings, float velocity) noexcep
 
 void HatSynth::triggerMidi(const HatSynthSettings& settings, float velocity, int midiNoteNumber, int midiChannel) noexcept {
     const int note = std::clamp(midiNoteNumber, 0, 127);
-    const float noteRatio = midiNoteToHz(note) / midiNoteToHz(60);
+    const float noteRatio = midiNoteToHz(note) / midiNoteToHz(kBaseMidiNote);
     start(settings, velocity, noteRatio);
     activeMidiNote_ = note;
     activeMidiChannel_ = std::clamp(midiChannel, 1, 16);

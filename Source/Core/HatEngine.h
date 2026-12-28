@@ -19,7 +19,7 @@ struct Transport {
 
 struct MidiTrigger {
     int sampleOffset = 0;
-    int noteNumber = 66; // F#4
+    int noteNumber = kBaseMidiNote;
     float velocity = 1.0f;
     bool audition = false;
     int midiChannel = 1;
@@ -183,7 +183,7 @@ private:
     uint32_t reversePreviewRenderCount_ = 0;
 
     bool rollActive_ = false;
-    int rollNoteNumber_ = 66;
+    int rollNoteNumber_ = kBaseMidiNote;
     int rollMidiChannel_ = 1;
     bool rollFullAdsrActive_ = false;
     float rollVelocity_ = 1.0f;

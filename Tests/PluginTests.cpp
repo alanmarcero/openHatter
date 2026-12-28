@@ -14,6 +14,7 @@
 #include <functional>
 #include <new>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -741,6 +742,24 @@ TEST_CASE("Full ADSR audition remains a bounded one-shot preview", "[plugin][mid
     REQUIRE(latePeak < 1.0e-8f);
 }
 
+TEST_CASE("Preview plays the C3 base hat before the first MIDI note", "[plugin][midi]") {
+    CHECK(juce::MidiMessage::getMidiNoteName(60, true, true, openhatter::params::kMiddleCOctave) == "C3");
+    const auto render = [](std::optional<int> note) {
+        OpenHatterProcessor processor;
+        processor.prepareToPlay(48000.0, 4096);
+        juce::AudioBuffer<float> buffer(2, 4096);
+        juce::MidiBuffer midi;
+        if (note) midi.addEvent(juce::MidiMessage::noteOn(1, *note, 1.0f), 0);
+        else processor.triggerAudition();
+        processor.processBlock(buffer, midi);
+        return std::vector<float>(buffer.getReadPointer(0), buffer.getReadPointer(0) + buffer.getNumSamples());
+    };
+    const auto preview = render(std::nullopt);
+    REQUIRE(std::ranges::any_of(preview, [](float sample) { return std::abs(sample) > 0.001f; }));
+    CHECK(preview == render(60));
+    CHECK(preview != render(72));
+}
+
 TEST_CASE("MIDI note-off queueing adds no audio callback allocations", "[plugin][midi][realtime]") {
     OpenHatterProcessor processor;
     auto* adsr = processor.parameters.getParameter(openhatter::params::kAmpEnabled);
@@ -1007,7 +1026,7 @@ TEST_CASE("Native editor browses, previews and edits held and one-shot hats", "[
     processor.prepareToPlay(48000.0, 512);
     juce::AudioBuffer<float> audio(2, 512);
     juce::MidiBuffer midi;
-    midi.addEvent(juce::MidiMessage::noteOn(1, 66, static_cast<juce::uint8>(104)), 0);
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(104)), 0);
     processor.processBlock(audio, midi);
     midi.clear();
     std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());

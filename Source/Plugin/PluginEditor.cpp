@@ -292,7 +292,7 @@ OpenHatterEditor::OpenHatterEditor(OpenHatterProcessor& processorToEdit)
     };
     prevPresetBtn_.onClick = [this] { stepPreset(-1); };
     nextPresetBtn_.onClick = [this] { stepPreset(1); };
-    auditionBtn_.setTooltip("Play a one-shot on the last MIDI pitch, or middle C before the first note.");
+    auditionBtn_.setTooltip("Play a one-shot on the last MIDI pitch, or the C3 base note before the first note.");
     auditionBtn_.setColour(juce::TextButton::buttonColourId, theme::kAccentBrass);
     auditionBtn_.setColour(juce::TextButton::textColourOffId, theme::kBackground);
     auditionBtn_.onClick = [this] { processor_.triggerAudition(); };

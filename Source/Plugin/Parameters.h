@@ -112,8 +112,8 @@ int eqHzToNearestMidi(float hz, int minMidi, int maxMidi) noexcept;
 juce::String formatEqNote(float hz, int minMidi, int maxMidi);
 float parseEqNoteOrHz(const juce::String& text, int minMidi, int maxMidi);
 
-// The MIDI monitor calls middle C "C4".
-inline constexpr int kMiddleCOctave = 4;
+// The MIDI monitor calls MIDI 60 "C3", as the DAW does.
+inline constexpr int kMiddleCOctave = 3;
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 openhatter::core::EngineSettings readSettings(const juce::AudioProcessorValueTreeState& apvts,

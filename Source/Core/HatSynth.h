@@ -89,6 +89,9 @@ struct HatSynthSettings {
     bool operator==(const HatSynthSettings&) const noexcept = default;
 };
 
+// MIDI 60 ("C3" in the DAW) plays the hat as set. Other notes transpose from it by Key tracking.
+inline constexpr int kBaseMidiNote = 60;
+
 [[nodiscard]] inline float midiNoteToHz(int noteNumber) noexcept {
     const int midiNote = std::clamp(noteNumber, 0, 127);
     return 440.0f * std::pow(2.0f, static_cast<float>(midiNote - 69) / 12.0f);

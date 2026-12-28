@@ -1,5 +1,9 @@
 # Changelog
 
+## v4.10.7
+
+- The MIDI monitor now names MIDI 60 `C3`, as the DAW does. MIDI 60 is the base note: it plays the hat as set, Preview plays it before the first MIDI note, and `Key tracking` transposes other notes from it.
+
 ## v4.10.6
 
 - Moved the plugin version readout from the top-left header to the bottom-right corner of the hover info bar.

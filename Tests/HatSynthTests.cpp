@@ -3,6 +3,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <optional>
 #include <ranges>
 #include <tuple>
 #include <utility>
@@ -927,6 +928,35 @@ TEST_CASE("Fractional MIDI key-tracking tunes metallic matrix, bronze modes, and
     const double bodyHigh = centroidForNote(NoiseType::CrispWhite, 0.0f, 1.0f, 0.35f, 1.0f, 72);
     CAPTURE(bodyLow, bodyHigh);
     CHECK(bodyHigh > bodyLow + 400.0);
+}
+
+TEST_CASE("MIDI 60 (C3) plays the untransposed hat and other notes transpose from it", "[core][synth][keytrack]") {
+    REQUIRE(kBaseMidiNote == 60);
+    HatSynthSettings settings;
+    settings.noiseType = NoiseType::AnalogMetal;
+    settings.bodyLevel = 0.6f;
+    settings.keyTracking = 1.0f;
+    const auto renderNote = [&settings](std::optional<int> note) {
+        HatSynth synth;
+        synth.prepare(48000.0);
+        if (note) synth.triggerMidi(settings, 1.0f, *note);
+        else synth.trigger(settings, 1.0f);
+        std::vector<float> audio(4096, 0.0f);
+        std::ranges::for_each(audio, [&](float& sample) { sample = synth.processSample(settings).left; });
+        return audio;
+    };
+    const auto untransposed = renderNote(std::nullopt);
+    const auto base = renderNote(60);
+    REQUIRE(peak(base) > 0.001f);
+    CHECK(base == untransposed);
+
+    const auto octaveUp = renderNote(72);
+    const auto octaveDown = renderNote(48);
+    CHECK(octaveUp != base);
+    const double baseCentroid = spectralCentroid(base, 48000.0, 128);
+    CAPTURE(baseCentroid, spectralCentroid(octaveUp, 48000.0, 128), spectralCentroid(octaveDown, 48000.0, 128));
+    CHECK(spectralCentroid(octaveUp, 48000.0, 128) > baseCentroid + 200.0);
+    CHECK(spectralCentroid(octaveDown, 48000.0, 128) < baseCentroid - 200.0);
 }
 
 

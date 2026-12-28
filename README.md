@@ -14,7 +14,7 @@ The `Hat` view displays an animated off-beat cymbal synchronized to the host clo
 
 The `Layers` view separates the air tail from the bronze body and stick articulation:
 - Air tail offers 8 models under `Air type` (`909 Crisp`, `Anjuna Silk`, `Velvet Shimmer`, `Lo-Fi Crunch`, `808 Analog Metal`, `Bronze Shimmer`, `Trance Sizzle`, `Spectral Wash`) plus 2 under `More air models` (`Pulse Stack`, `Digital Metal`). DSP uses 4x oversampled PolyBLEP metal oscillators, TPT ZDF state-variable filters, and split-band ADAA saturation.
-- Bronze body pairs a 14-mode bronze cymbal bank with 4 shell resonators and fractional MIDI `Key tracking` (0 to 100%).
+- Bronze body pairs a 14-mode bronze cymbal bank with 4 shell resonators and fractional MIDI `Key tracking` (0 to 100%). MIDI 60 (`C3`) plays the hat as set; other notes transpose from it.
 - Stick contact selects `Crisp Stick`, `Pedal Foot`, or `Laser Tick` with 1 to 5 micro-bounce strikes, bounce spread, decay, humanization, and stereo pan spread.
 
 The `Pattern` view configures a velocity response curve (0.25 to 4.0) scaling air, stick, and reverb together, alongside a host-grid-aligned `Roll` generator (`1/8`, `1/16`, `1/32`). Pitch bend, sustain, CC 121 reset, and standard MIDI CC 7 (output volume) and CC 74 (air brightness) remain active unless reassigned, and CC 120/123 stop active hits and rolls. Right-click any parameter or editor button to map MIDI CC (0-127) or toggle `Lock Param`.
