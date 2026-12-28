@@ -2,7 +2,7 @@
 
 A tunable spun-bronze and air hi-hat synthesizer plugin for electronic and trance drums, combining a 10-model air engine, modal bronze shell resonators, and pitch-tracking stick strikes.
 
-[Download latest release](https://github.com/alanmarcero/openHatter-releases/releases/latest) | [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins](https://alanmarcero.com/plugins)
+[Download latest release](https://github.com/alanmarcero/openHatter/releases/latest) | [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins](https://alanmarcero.com/plugins)
 
 ![openHatter](docs/screenshots/preview.png)
 
@@ -42,6 +42,19 @@ Amplitude envelope in Hold notes mode with a 20-second release:
 Effects view with Exciter, Dynamics, and Space panels:
 
 ![openHatter Effects panel](assets/openHatter-effects.png)
+
+## Installation
+
+Install with [OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) (recommended) to download and place plugin binaries automatically.
+
+For manual installation on Windows x64, download `openHatter-Windows.zip` from the [latest GitHub Release](https://github.com/alanmarcero/openHatter/releases/latest), extract it, and copy the formats you use into standard system plugin directories:
+
+- VST3 (`openHatter.vst3`): `C:\Program Files\Common Files\VST3`
+- CLAP (`openHatter.clap`): `C:\Program Files\Common Files\CLAP`
+- LV2 (`openHatter.lv2`): `C:\Program Files\Common Files\LV2`
+- Standalone (`openHatter.exe`): run from any folder
+
+If macOS or Linux release archives are published later, standard plugin folders are `/Library/Audio/Plug-Ins/VST3`, `/Library/Audio/Plug-Ins/Components` (AU), and `/Library/Audio/Plug-Ins/LV2` on macOS, and `~/.vst3` and `~/.lv2` on Linux. Rescan plugins in your DAW after copying files.
 
 ## Formats and platforms
 
