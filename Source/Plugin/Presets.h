@@ -8,7 +8,7 @@
 
 namespace openhatter::presets {
 
-inline constexpr int kFactoryProgramCount = 112;
+inline constexpr int kFactoryProgramCount = 136;
 
 struct FactoryPreset {
     const char* name;

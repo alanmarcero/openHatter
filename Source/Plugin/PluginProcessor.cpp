@@ -498,10 +498,13 @@ void OpenHatterProcessor::setCurrentProgram(int index) {
         if (!presetLocked) {
             midiCc.clearOverrideFor(openhatter::params::kPresetBank);
             midiCc.clearOverrideFor(openhatter::params::kPreset);
-            if (auto* bank = parameters.getParameter(openhatter::params::kPresetBank))
-                bank->setValueNotifyingHost(bank->convertTo0to1(static_cast<float>(index / 56)));
-            if (auto* param = parameters.getParameter(openhatter::params::kPreset))
-                param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(index % 56)));
+            // Keep legacy Preset Index (0..55) and Preset Bank (0..1) automation ranges unchanged.
+            if (index < 112) {
+                if (auto* bank = parameters.getParameter(openhatter::params::kPresetBank))
+                    bank->setValueNotifyingHost(bank->convertTo0to1(static_cast<float>(index / 56)));
+                if (auto* param = parameters.getParameter(openhatter::params::kPreset))
+                    param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(index % 56)));
+            }
         }
         hostPresetPending_.store(false);
         settingProgram_.store(false);
@@ -522,6 +525,7 @@ void OpenHatterProcessor::getStateInformation(juce::MemoryBlock& destData) {
     auto state = parameters.copyState();
     stripSlotExtras(state);
     state.setProperty("preset_catalog_version", 7, nullptr);
+    state.setProperty("program", currentProgram_.load(), nullptr);
     state.setProperty("legacy_sound", hasLegacySound(), nullptr);
     state.setProperty("preset_edited", presetEdited_.load(), nullptr);
     state.setProperty("locked_params", encodeLockedParams(), nullptr);
@@ -887,7 +891,11 @@ void OpenHatterProcessor::applyBinaryState(const void* data, int sizeInBytes, bo
     }
     legacySound_.store(catalog != 7 || static_cast<bool>(state.getProperty("legacy_sound", false)));
     restoreLockedParams(state.getProperty("locked_params", "").toString());
-    currentProgram_ = readProgramIndexFromParameters();
+    const int maxProgram = static_cast<int>(openhatter::presets::factoryPresets().size()) - 1;
+    const int savedProgram = state.hasProperty("program")
+        ? std::clamp(static_cast<int>(state.getProperty("program")), 0, maxProgram)
+        : readProgramIndexFromParameters();
+    currentProgram_ = catalog == 7 ? savedProgram : readProgramIndexFromParameters();
     presetEdited_.store(static_cast<bool>(state.getProperty("preset_edited", false)));
 
     if (hadWav && wavBlock.getSize() > 0) {
@@ -921,6 +929,7 @@ juce::MemoryBlock OpenHatterProcessor::captureSlotState() {
     auto state = parameters.copyState();
     stripSlotExtras(state);
     state.setProperty("preset_catalog_version", 7, nullptr);
+    state.setProperty("program", currentProgram_.load(), nullptr);
     state.setProperty("legacy_sound", hasLegacySound(), nullptr);
     state.setProperty("preset_edited", presetEdited_.load(), nullptr);
     state.setProperty("locked_params", encodeLockedParams(), nullptr);

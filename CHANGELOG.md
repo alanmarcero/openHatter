@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.11.0
+
+- Extended `Air Attack` to 0-2500 ms with a convex reverse-cymbal vacuum riser law above 40 ms, upward spectral bloom, continuous modal shimmer feed during the swell, crest-aligned stick/thump impact, and post-attack one-shot release clamping so long reverse cymbals swell cleanly to peak.
+- Expanded the factory preset bank from 112 to 136 presets across `Crash`, `Ride`, `Tambourine`, `Shaker`, `Reverse`, and `Synthwave` categories while keeping slots 0-111 and legacy `Preset` / `Preset Bank` automation ranges intact.
+
 ## v4.10.8
 
 - Cut real-time audio CPU demand by more than half across 64-sample ASIO playback and 24-voice polyphony: refactored `HatEngine` to voice-outer 64-sample sub-span processing, vectorized the 14-mode bronze cymbal bank, 4-mode shell resonators, stereo 4-stage air SVF cascade, split-band sizzle filter, and 4-line Jot FDN reverb with SSE2, added settled-energy modal and silent-tank bypasses, skipped dirty-only delay buffer clears on note-on, replaced per-sample `tanh`/`log(cosh)`/trig calls with a 512-knot cubic LUT and cached block multipliers, cached raw parameter atomic pointers and MIDI CC masks, and enabled `ClangCL` `-O3` on Windows builds.

@@ -163,7 +163,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{ kNoiseType, 1 }, "Air Type", noiseTypes, 0));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{ kNoiseAttack, 1 }, "Air Attack", juce::NormalisableRange<float>(0.0f, 40.0f, 0.1f), 1.5f,
+        juce::ParameterID{ kNoiseAttack, 1 }, "Air Attack", juce::NormalisableRange<float>(0.0f, 2500.0f, 0.1f, 0.30f), 1.5f,
         msText));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ kNoiseHold, 1 }, "Air Hold", juce::NormalisableRange<float>(0.0f, 120.0f, 0.1f), 12.0f,

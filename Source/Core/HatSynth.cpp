@@ -1185,7 +1185,11 @@ void HatSynth::updateFilterCaches(const HatSynthSettings& settings) noexcept {
         const float releaseSamples = std::clamp(settings.ampReleaseMs, 5.0f, kOneShotMaxReleaseMs) * 0.001f * sr;
         ampSafeAttack_ = std::min(attackSamples, dryDuration * 0.30f);
         ampInvAttack_ = 1.0f / std::max(1.0f, ampSafeAttack_);
-        const float safeRelease = std::min(releaseSamples, dryDuration * 0.35f);
+        const float postAttackDuration = std::max(1.0f, dryDuration - noiseAttackSamples_);
+        const float maxOneShotRelease = settings.noiseAttackMs > 40.0f
+            ? std::min(dryDuration * 0.35f, postAttackDuration * 0.65f)
+            : dryDuration * 0.35f;
+        const float safeRelease = std::min(releaseSamples, maxOneShotRelease);
         const float decaySamples = std::clamp(settings.ampDecayMs, 1.0f, 600.0f) * 0.001f * sr;
         const float safeDecay = std::min(decaySamples, std::max(0.0f, dryDuration - ampSafeAttack_ - safeRelease));
         ampDecayEnd_ = ampSafeAttack_ + safeDecay;
@@ -1792,10 +1796,16 @@ HatSynthLayers HatSynth::processSampleLayers(const HatSynthSettings& settings, b
     float chick = 0.0f;
     float chestThump = 0.0f;
     const float bodyMix = std::clamp(settings.bodyLevel, 0.0f, 1.0f);
+    const float riserBlend = std::clamp((settings.noiseAttackMs - 40.0f) / 50.0f, 0.0f, 1.0f);
     if (mainAge >= 0.0f) {
         const auto evalCachedTailEnv = [&](float holdEnd, float invDecay, float invExpTau, float curve) noexcept {
             if (mainAge < noiseAttackSamples_ && noiseAttackSamples_ > 0.0f) {
-                return 0.5f - 0.5f * fastSin2Pi(0.5f * mainAge * invNoiseAttackSamples_ + 0.25f);
+                const float u = mainAge * invNoiseAttackSamples_;
+                const float cosEnv = 0.5f - 0.5f * fastSin2Pi(0.5f * u + 0.25f);
+                if (riserBlend <= 0.0f) return cosEnv;
+                const float convexExp = 2.0f + 1.15f * std::max(0.0f, -std::clamp(curve, -1.0f, 1.0f));
+                const float riserEnv = std::pow(std::clamp(u, 0.0f, 1.0f), convexExp);
+                return cosEnv + riserBlend * (riserEnv - cosEnv);
             }
             if (mainAge < holdEnd) {
                 return 1.0f;
@@ -1820,21 +1830,33 @@ HatSynthLayers HatSynth::processSampleLayers(const HatSynthSettings& settings, b
                 : evalCachedTailEnv(bodyHoldEndSamples_, invBodyDecaySamples_, invBodyExpTau_, -0.35f);
         }
         if (settings.chickLevel > 0.0f) {
-            chick = generateChickSample(settings.chickType, settings.chickFreqHz * midiPitchRatio_,
-                                        static_cast<int>(mainAge), settings.chickLevel);
+            const float startChick = (1.0f - riserBlend) > 0.001f
+                ? generateChickSample(settings.chickType, settings.chickFreqHz * midiPitchRatio_,
+                                      static_cast<int>(mainAge), settings.chickLevel * (1.0f - riserBlend))
+                : 0.0f;
+            const int crestAge = static_cast<int>(mainAge - noiseAttackSamples_);
+            const float crestChick = (riserBlend > 0.001f && crestAge >= 0)
+                ? generateChickSample(settings.chickType, settings.chickFreqHz * midiPitchRatio_,
+                                      crestAge, settings.chickLevel * riserBlend * 0.85f)
+                : 0.0f;
+            chick = startChick + crestChick;
         }
-        const float thumpTime = mainAge / sr;
-        if (thumpTime < 0.009f && bodyMix > 0.001f) {
+        const float crestOffsetAge = riserBlend > 0.5f ? std::max(0.0f, mainAge - noiseAttackSamples_) : mainAge;
+        const float thumpTime = crestOffsetAge / sr;
+        if (thumpTime < 0.009f && bodyMix > 0.001f && (riserBlend <= 0.5f || mainAge >= noiseAttackSamples_)) {
             const float thumpEnv = fastExpNeg(thumpTime * (1.0f / 0.0024f));
             const float thumpHz = (740.0f + 640.0f * std::clamp(settings.bodyTone, 0.0f, 1.0f)) * trackedPitch;
             chestThump = fastSin2Pi(advancePhase(chestPhase_, thumpHz, sampleRate_)) * thumpEnv;
         }
     }
 
-    const float attackEnvelope = (mainAge >= 0.0f && mainAge < sr * 0.025f)
-        ? fastExpNeg(mainAge / std::max(1.0f, sr * 0.0018f))
+    const float strikeAge = riserBlend > 0.5f ? (mainAge - noiseAttackSamples_) : mainAge;
+    const float attackEnvelope = (strikeAge >= 0.0f && strikeAge < sr * 0.025f)
+        ? fastExpNeg(strikeAge / std::max(1.0f, sr * 0.0018f))
         : 0.0f;
-    const float mainStrike = currentSample == mainHitSample_ ? 1.0f : 0.0f;
+    const int crestSample = mainHitSample_ + static_cast<int>(std::lround(noiseAttackSamples_));
+    const float mainStrike = (currentSample == mainHitSample_ ? (1.0f - riserBlend) : 0.0f)
+        + (riserBlend > 0.001f && currentSample == crestSample ? riserBlend : 0.0f);
     const float attackLevel = std::clamp(settings.chickLevel, 0.0f, 1.0f) * 1.15f;
     const float hissColor = std::clamp(settings.hissColor, -1.0f, 1.0f);
     const float tiltCoeff = tiltCoeff_;
@@ -1851,7 +1873,20 @@ HatSynthLayers HatSynth::processSampleLayers(const HatSynthSettings& settings, b
     const float twoPiOverSr = (2.0f * pi()) / sr;
     const float maxDarkCut = sr * 0.45f;
 
-    const float shadeNow = std::clamp(channels_[0].shade, 0.0f, 1.0f);
+    const float rawShadeNow = std::clamp(channels_[0].shade, 0.0f, 1.0f);
+    float shadeNow = rawShadeNow;
+    float riserModalFeed = 0.0f;
+    if (riserBlend > 0.001f && mainAge >= 0.0f && noiseAttackSamples_ > 0.0f) {
+        if (mainAge < noiseAttackSamples_) {
+            const float u = std::clamp(mainAge * invNoiseAttackSamples_, 0.0f, 1.0f);
+            const float upwardShade = 0.16f + 0.84f * u * u;
+            shadeNow = rawShadeNow + riserBlend * (upwardShade - rawShadeNow);
+            riserModalFeed = riserBlend * (0.012f + 0.048f * u * u) * modalNoiseScale_;
+        } else {
+            shadeNow = rawShadeNow + riserBlend * (1.0f - rawShadeNow)
+                * fastExpNeg((mainAge - noiseAttackSamples_) / std::max(1.0f, sr * 0.18f));
+        }
+    }
     const float sharedDarkCutoff = std::min(1700.0f + 16000.0f * shadeNow, maxDarkCut);
     const float sharedDarkAlpha = 1.0f - fastExpNeg(sharedDarkCutoff * twoPiOverSr);
 
@@ -1869,8 +1904,8 @@ HatSynthLayers HatSynth::processSampleLayers(const HatSynthSettings& settings, b
         ch.stickLp += stickLpAlpha_ * (stickNoise - ch.stickLp);
         stickNoise = ch.stickLp;
         stickNoisePair[chIdx] = stickNoise;
-        const float strikeExcite = mainStrike + bounceImpulses[chIdx]
-            + stickNoise * attackEnvelope * 0.055f * modalNoiseScale_;
+        const float strikeExcite = mainStrike + bounceImpulses[chIdx] * (1.0f - riserBlend)
+            + stickNoise * (attackEnvelope * 0.055f * modalNoiseScale_ + riserModalFeed);
         strikeExcitePair[chIdx] = strikeExcite;
         const float rawTone = generateHissChannel(ch, static_cast<int>(chIdx), strikeExcite, settings);
         ch.shadeLp += sharedDarkAlpha * (rawTone - ch.shadeLp);

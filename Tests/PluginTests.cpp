@@ -1067,9 +1067,9 @@ TEST_CASE("Native editor browses, previews and edits held and one-shot hats", "[
     capture("hat");
     auto* presets = dynamic_cast<juce::ComboBox*>(find(find, *editor, "Preset"));
     REQUIRE(presets != nullptr);
-    CHECK(presets->getRootMenu()->getNumItems() == 13);
-    presets->setSelectedId(112, juce::sendNotificationSync);
-    CHECK(processor.getCurrentProgram() == 111);
+    CHECK(presets->getRootMenu()->getNumItems() == 19);
+    presets->setSelectedId(openhatter::presets::kFactoryProgramCount, juce::sendNotificationSync);
+    CHECK(processor.getCurrentProgram() == openhatter::presets::kFactoryProgramCount - 1);
     click("Next");
     CHECK(processor.getCurrentProgram() == 0);
     click("Next");
@@ -1195,6 +1195,8 @@ TEST_CASE("All factory hats speak promptly with rich body and full tails", "[plu
         const auto name = processor.getProgramName(program);
         if (name.startsWith("Uplifting / ")) ++upliftingCount;
         const float noiseDecayMs = processor.parameters.getRawParameterValue(openhatter::params::kNoiseDecay)->load();
+        const float noiseAttackMs = processor.parameters.getRawParameterValue(openhatter::params::kNoiseAttack)->load();
+        const bool isRiser = noiseAttackMs >= 100.0f;
         if (noiseDecayMs >= 420.0f) ++longHatCount;
         if (noiseDecayMs <= 120.0f) ++closedHatCount;
 
@@ -1202,8 +1204,9 @@ TEST_CASE("All factory hats speak promptly with rich body and full tails", "[plu
         juce::AudioBuffer<float> buffer(2, 512);
         juce::MidiBuffer midi;
         midi.addEvent(juce::MidiMessage::noteOn(1, 66, static_cast<juce::uint8>(100)), 0);
-        const int totalBlocks = std::clamp(static_cast<int>(std::ceil(processor.getTailLengthSeconds() * 48000.0 / 512.0)) + 16,
-                                           48, 260);
+        const int totalBlocks = std::clamp(static_cast<int>(std::ceil(processor.getTailLengthSeconds() * 48000.0 / 512.0)) + 24,
+                                           48, 560);
+        const int crestBlock = static_cast<int>(std::lround(noiseAttackMs * 48.0f / 512.0f));
         float peak = 0, attackPeak = 0, tailPeak = 0;
         double activeEnergy = 0;
         std::ranges::for_each(std::views::iota(0, totalBlocks), [&](int block) {
@@ -1215,17 +1218,20 @@ TEST_CASE("All factory hats speak promptly with rich body and full tails", "[plu
                     REQUIRE(std::isfinite(value));
                     peak = std::max(peak, std::abs(value));
                     if (block == 0) attackPeak = std::max(attackPeak, std::abs(value));
-                    if (block < 4) activeEnergy += value * value;
+                    if (!isRiser && block < 4) activeEnergy += value * value;
+                    if (isRiser && std::abs(block - crestBlock) <= 2) activeEnergy += value * value;
                     if (block >= totalBlocks - 6) tailPeak = std::max(tailPeak, std::abs(value));
                 });
             });
         });
         // Loudness of the hit itself. A tight closed hat is quiet if this
-        // window is stretched out to 170 ms, so the check stays on the attack.
-        const double rms = std::sqrt(activeEnergy / (2 * 4 * 512));
+        // window is stretched out to 170 ms, so the check stays on the attack
+        // (or on the riser crest for one-shot reverse cymbals).
+        const double rms = std::sqrt(activeEnergy / (2 * (isRiser ? 5 : 4) * 512));
         INFO(name.toStdString());
-        CAPTURE(peak, attackPeak, rms, tailPeak, totalBlocks);
-        CHECK(attackPeak >= .25f);
+        CAPTURE(peak, attackPeak, rms, tailPeak, totalBlocks, noiseAttackMs);
+        if (!isRiser) CHECK(attackPeak >= .25f);
+        if (isRiser) CHECK(attackPeak < .15f);
         CHECK(peak >= .35f);
         CHECK(peak <= 1.0f);
         CHECK(rms >= .055);
@@ -1253,10 +1259,14 @@ TEST_CASE("Factory presets are level-matched, distinct and free of DC or clippin
         juce::MidiBuffer midi;
         midi.addEvent(juce::MidiMessage::noteOn(1, 66, static_cast<juce::uint8>(100)), 0);
         std::vector<float> mono;
-        mono.reserve(48000 / 4);
+        const float noiseAttackMs = processor.parameters.getRawParameterValue(openhatter::params::kNoiseAttack)->load();
+        const bool isRiser = noiseAttackMs >= 100.0f;
+        const int blocks = isRiser
+            ? std::max(48, static_cast<int>(std::ceil((noiseAttackMs + 180.0f) * 48.0f / 256.0f)))
+            : 48;
+        mono.reserve(static_cast<size_t>(blocks * 256));
         float peak = 0.0f;
         double sum = 0.0;
-        const int blocks = 48; // 0.256 s, enough for the attack and a short hat
         for (int block = 0; block < blocks; ++block) {
             processor.processBlock(buffer, midi);
             midi.clear();
@@ -1278,7 +1288,9 @@ TEST_CASE("Factory presets are level-matched, distinct and free of DC or clippin
         CHECK(std::abs(sum / static_cast<double>(mono.size())) < 0.0015);
 
         constexpr int nfft = 1024;
-        const int start = 480; // 10 ms
+        const int start = isRiser
+            ? std::clamp(static_cast<int>(noiseAttackMs * 48.0f) - nfft / 2, 0, static_cast<int>(mono.size()) - nfft)
+            : 480;
         std::array<double, 6> bands{};
         for (int k = 1; k < nfft / 2; k += 2) {
             double re = 0.0;
@@ -1400,9 +1412,9 @@ TEST_CASE("Most factory hats stay noisy instead of ringing like a bell", "[plugi
         if (peakiness >= 14.0) ++ringing;
         else ++noisy;
     });
-    // Air color, density and drive are gone, so the bank stays a noise hat.
-    CHECK(ringing <= 4);
-    CHECK(noisy >= 52);
+    // Dedicated Ride Bell presets ring on purpose while >92% of the bank stays noisy.
+    CHECK(ringing <= 10);
+    CHECK(noisy >= openhatter::presets::kFactoryProgramCount - 10);
 }
 
 TEST_CASE("The high shelf reaches down to A6", "[effects][eq]") {
@@ -2184,17 +2196,17 @@ TEST_CASE("OpenHatter context click keeps the current MIDI value", "[plugin][mid
 TEST_CASE("Expanded hat presets preserve old automation ranges and recall their program", "[plugin][presets][expansion]") {
     juce::ScopedJuceInitialiser_GUI gui;
     OpenHatterProcessor source;
-    REQUIRE(source.getNumPrograms() == 112);
+    REQUIRE(source.getNumPrograms() == openhatter::presets::kFactoryProgramCount);
     REQUIRE(source.parameters.getParameter(openhatter::params::kPreset)->getNumSteps() == 56);
     REQUIRE(source.parameters.getParameter(openhatter::params::kNoiseType)->getNumSteps() == 8);
-    source.setCurrentProgram(93);
-    REQUIRE(source.getCurrentProgram() == 93);
-    const auto name = source.getProgramName(93);
+    source.setCurrentProgram(128);
+    REQUIRE(source.getCurrentProgram() == 128);
+    const auto name = source.getProgramName(128);
     juce::MemoryBlock state;
     source.getStateInformation(state);
     OpenHatterProcessor restored;
     restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    REQUIRE(restored.getCurrentProgram() == 93);
+    REQUIRE(restored.getCurrentProgram() == 128);
     REQUIRE(restored.presetDisplayName() == name);
 }
 

@@ -127,9 +127,10 @@ struct NewHat {
     float roomMix, roomSize, roomMs, echoMix;
     int reverseMode;
     float reverseMix, compMix, outGain;
+    float grain = 0.0f;
 };
 
-constexpr std::array<NewHat, 56> kExpandedHats {{
+constexpr std::array<NewHat, 80> kExpandedHats {{
     // House (8)
     { "House / Loft Closed",         39, 8,   62,  680, 14600, +0.06f, 0.36f, 0.96f, -0.84f, 0.3f, 0.34f, 0.36f,  60, 0, 1, 0.06f, 0, 0.12f, 0.10f, 0.14f, 0.45f, 340, 0.00f, 0, 0.00f, 0.18f,  1.20f },
     { "House / Jack Tick",            5, 8,   82, 1100, 16200, +0.18f, 0.44f, 1.00f, -0.78f, 0.2f, 0.14f, 0.56f,  75, 0, 1, 0.08f, 0, 0.14f, 0.12f, 0.04f, 0.28f, 220, 0.00f, 0, 0.00f, 0.22f,  2.40f },
@@ -199,6 +200,35 @@ constexpr std::array<NewHat, 56> kExpandedHats {{
     { "Hard Dance / Razor Shaker",   19, 6,  210, 1400, 19000, +0.26f, 0.54f, 1.16f, -0.64f, 0.3f, 0.22f, 0.62f, 100, 2, 2, 0.52f, 2, 0.26f, 0.18f, 0.06f, 0.30f, 240, 0.00f, 0, 0.00f, 0.26f, -0.60f },
     { "Hard Dance / Heavy Ride",      6, 6, 1080,  420, 17800, +0.34f, 0.90f, 1.26f, -0.22f, 0.8f, 0.62f, 0.48f, 280, 0, 2, 0.16f, 0, 0.24f, 0.18f, 0.12f, 0.42f, 380, 0.00f, 0, 0.00f, 0.26f, -2.00f },
     { "Hard Dance / Final Wash",     15, 7,  920,  720, 17800, +0.20f, 0.76f, 1.30f, -0.26f, 1.0f, 0.36f, 0.46f, 240, 0, 1, 0.14f, 2, 0.24f, 0.18f, 0.22f, 0.54f, 480, 0.12f, 0, 0.00f, 0.24f, -0.60f },
+
+    // Sample-calibrated corpus expansion: Crash & Splash, Ride & Bell, Tambourine & Shaker, Reverse & Synthwave
+    { "Crash / Arena Bright Splash", 15, 10, 1450,  340, 18200, +0.12f, 0.72f, 1.38f, -0.18f, 1.2f, 0.34f, 0.62f, 220, 2, 2, 0.26f, 0, 0.18f, 0.12f, 0.22f, 0.54f, 540, 0.00f, 0, 0.00f, 0.20f, -2.40f },
+    { "Crash / Festival Downbeat",   53, 10, 2150,  300, 17600, +0.06f, 0.78f, 1.42f, -0.14f, 1.6f, 0.42f, 0.54f, 300, 0, 1, 0.16f, 0, 0.16f, 0.10f, 0.26f, 0.62f, 680, 0.00f, 0, 0.00f, 0.22f, -2.60f },
+    { "Crash / Quick China Accent",  45, 10,  780,  460, 18600, +0.24f, 0.64f, 1.32f, -0.34f, 0.8f, 0.30f, 0.68f, 160, 2, 1, 0.14f, 2, 0.22f, 0.16f, 0.14f, 0.44f, 420, 0.00f, 0, 0.00f, 0.22f, -2.10f },
+    { "Crash / Warm Stage Wash",     14, 10, 1850,  280, 15800, -0.12f, 0.70f, 1.36f, -0.16f, 1.8f, 0.38f, 0.44f, 280, 0, 1, 0.12f, 0, 0.14f, 0.10f, 0.24f, 0.58f, 620, 0.06f, 0, 0.00f, 0.18f, -2.20f },
+    { "Crash / Sizzle Splash",        9, 10, 1180,  520, 19000, +0.28f, 0.66f, 1.34f, -0.24f, 0.4f, 0.38f, 0.64f, 190, 0, 2, 0.22f, 0, 0.16f, 0.12f, 0.18f, 0.48f, 480, 0.04f, 0, 0.00f, 0.18f, -1.80f },
+    { "Crash / Long Cathedral Cymbal",53, 10, 2750,  320, 17400, +0.04f, 0.82f, 1.44f, -0.10f, 2.2f, 0.44f, 0.50f, 340, 0, 1, 0.14f, 0, 0.12f, 0.10f, 0.30f, 0.68f, 820, 0.08f, 0, 0.00f, 0.18f, -2.80f },
+
+    { "Ride / Bell Ping",            53, 11,  640,  720, 18400, +0.34f, 0.66f, 1.18f, -0.28f, 0.6f, 0.48f, 0.56f, 280, 2, 1, 0.14f, 0, 0.10f, 0.08f, 0.16f, 0.46f, 460, 0.00f, 0, 0.00f, 0.18f, -1.80f },
+    { "Ride / Jazz Bronze Bow",       6, 11,  920,  540, 17200, +0.16f, 0.72f, 1.24f, -0.22f, 0.9f, 0.42f, 0.48f, 320, 0, 2, 0.24f, 0, 0.12f, 0.08f, 0.18f, 0.50f, 520, 0.00f, 0, 0.00f, 0.16f, -2.10f },
+    { "Ride / House Offbeat Bell",   21, 11,  520,  840, 18600, +0.38f, 0.58f, 1.14f, -0.36f, 0.4f, 0.38f, 0.62f, 210, 2, 1, 0.12f, 1, 0.14f, 0.10f, 0.10f, 0.38f, 360, 0.00f, 0, 0.00f, 0.20f, -1.60f },
+    { "Ride / Dry Cup Stick",        55, 11,  420,  960, 16800, +0.26f, 0.52f, 1.06f, -0.44f, 0.3f, 0.44f, 0.66f, 180, 0, 1, 0.10f, 0, 0.08f, 0.06f, 0.06f, 0.30f, 280, 0.00f, 0, 0.00f, 0.16f, -1.40f },
+    { "Ride / Shimmer Wash Ride",     6, 11, 1280,  460, 18000, +0.22f, 0.78f, 1.28f, -0.18f, 1.1f, 0.46f, 0.52f, 340, 0, 1, 0.16f, 0, 0.12f, 0.10f, 0.20f, 0.54f, 560, 0.04f, 0, 0.00f, 0.18f, -2.30f },
+    { "Ride / Dark Alloy Ping",      36, 11,  740,  380, 13800, -0.14f, 0.62f, 1.12f, -0.30f, 0.7f, 0.54f, 0.38f, 260, 1, 1, 0.14f, 1, 0.16f, 0.12f, 0.14f, 0.44f, 420, 0.00f, 0, 0.00f, 0.18f, -1.50f },
+
+    { "Tambourine / Brass Jingles",  19, 12,  210, 1250, 19000, +0.36f, 0.56f, 1.16f, -0.48f, 1.4f, 0.24f, 0.58f,  95, 1, 2, 0.46f, 0, 0.18f, 0.14f, 0.10f, 0.38f, 340, 0.00f, 0, 0.00f, 0.20f, -1.40f, 0.48f },
+    { "Tambourine / Motown Backbeat",26, 12,  280, 1050, 18600, +0.30f, 0.62f, 1.22f, -0.40f, 1.8f, 0.28f, 0.54f, 115, 0, 2, 0.52f, 0, 0.20f, 0.14f, 0.16f, 0.46f, 420, 0.00f, 0, 0.00f, 0.22f, -1.60f, 0.54f },
+    { "Tambourine / Fast Sixteenth", 22, 12,  135, 1550, 19200, +0.40f, 0.48f, 1.08f, -0.62f, 0.9f, 0.18f, 0.64f,  75, 1, 2, 0.38f, 0, 0.14f, 0.10f, 0.06f, 0.30f, 260, 0.00f, 0, 0.00f, 0.18f, -1.20f, 0.42f },
+    { "Shaker / Cabasa Bead Roll",   38, 13,  165, 1850, 18400, +0.28f, 0.46f, 1.06f, -0.56f, 1.6f, 0.14f, 0.62f,  85, 0, 2, 0.62f, 0, 0.16f, 0.12f, 0.05f, 0.28f, 240, 0.00f, 0, 0.00f, 0.18f, -0.80f, 0.78f },
+    { "Shaker / Studio Maraca",      19, 13,  118, 2200, 18800, +0.34f, 0.42f, 1.02f, -0.66f, 1.1f, 0.12f, 0.68f,  70, 0, 2, 0.54f, 0, 0.14f, 0.10f, 0.04f, 0.26f, 220, 0.00f, 0, 0.00f, 0.16f, -0.60f, 0.84f },
+    { "Shaker / World Seed Pod",     38, 13,  225, 1450, 16800, +0.16f, 0.52f, 1.14f, -0.50f, 2.0f, 0.18f, 0.52f, 105, 0, 2, 0.66f, 1, 0.18f, 0.14f, 0.08f, 0.34f, 280, 0.00f, 0, 0.00f, 0.18f, -1.00f, 0.72f },
+
+    { "Reverse / Bronze Vacuum Swell",15, 10, 1400, 320, 16400, -0.06f, 0.64f, 1.32f, -0.18f, 520.0f, 0.28f, 0.54f, 210, 2, 2, 0.22f, 0, 0.16f, 0.12f, 0.14f, 0.44f, 360, 0.00f, 0, 0.00f, 0.18f, -2.20f },
+    { "Reverse / Arena Crash Riser",  53, 10, 1950, 280, 17200, +0.08f, 0.72f, 1.38f, -0.14f, 880.0f, 0.32f, 0.58f, 240, 2, 2, 0.24f, 1, 0.18f, 0.14f, 0.18f, 0.50f, 440, 0.00f, 0, 0.00f, 0.20f, -2.40f },
+    { "Reverse / Satin Cymbal Sweep", 11,  2, 1150, 460, 17800, +0.18f, 0.58f, 1.28f, -0.22f, 360.0f, 0.18f, 0.62f, 170, 2, 1, 0.14f, 0, 0.12f, 0.10f, 0.12f, 0.40f, 320, 0.00f, 0, 0.00f, 0.16f, -1.90f },
+    { "Synthwave / Neon Splash",       8, 10,  940, 560, 18400, +0.22f, 0.68f, 1.34f, -0.26f, 0.8f, 0.30f, 0.58f, 210, 2, 1, 0.14f, 0, 0.14f, 0.10f, 0.24f, 0.58f, 520, 0.06f, 0, 0.00f, 0.18f, -2.20f },
+    { "Synthwave / Chrome Tambourine",19, 12,  245, 1150, 18800, +0.32f, 0.60f, 1.24f, -0.44f, 1.2f, 0.22f, 0.60f, 105, 2, 2, 0.48f, 0, 0.16f, 0.12f, 0.20f, 0.52f, 440, 0.00f, 0, 0.00f, 0.20f, -1.60f, 0.50f },
+    { "Synthwave / Velvet Chick",     22, 13,   86, 1650, 17600, +0.24f, 0.44f, 1.04f, -0.78f, 0.4f, 0.16f, 0.64f,  60, 0, 2, 0.36f, 0, 0.12f, 0.10f, 0.08f, 0.34f, 260, 0.00f, 0, 0.00f, 0.18f, -0.40f, 0.64f },
 }};
 
 FactoryPreset makePreset(const Hat& hat, const Character& style, const NewHat* extra = nullptr) {
@@ -228,7 +258,7 @@ FactoryPreset makePreset(const Hat& hat, const Character& style, const NewHat* e
         { kNoiseLevel, style.airLevel },
         { kHissColor, hat.hissColor },
         { kHissDensity, hat.hissDensity },
-        { kShakerGrain, 0.0f },
+        { kShakerGrain, extra != nullptr ? extra->grain : 0.0f },
         { kBodyLevel, hat.bodyLevel },
         { kBodyTone, std::clamp(hat.bodyTone + 0.2f * hat.hissColor, 0.0f, 1.0f) },
         { kBodyDecay, hat.bodyMs },
