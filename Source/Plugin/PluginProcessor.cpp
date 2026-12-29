@@ -362,7 +362,7 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
             layerOutputs.reverbLeft = buffer.getWritePointer(reverbCh, start);
             layerOutputs.reverbRight = buffer.getWritePointer(reverbCh + 1, start);
         }
-        auto settings = openhatter::params::readSettings(parameters, &midiCc);
+        auto settings = openhatter::params::readSettings(paramRefs_, &midiCc);
         settings.synth.pitchBendSemitones = pitchBendSemis_;
         if (sustainChanged) engine_.setSustain(sustainValue, settings);
         if (isMonoMain) {
@@ -432,7 +432,7 @@ void OpenHatterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
 }
 
 double OpenHatterProcessor::getTailLengthSeconds() const {
-    const auto settings = openhatter::params::readSettings(parameters, &midiCc);
+    const auto settings = openhatter::params::readSettings(paramRefs_, &midiCc);
     const float scale = std::clamp(settings.synth.decayScale, 0.25f, 2.0f);
     const float airMs = settings.synth.noiseAttackMs + settings.synth.noiseHoldMs
         + settings.synth.noiseDecayMs * scale;
@@ -715,16 +715,24 @@ juce::String OpenHatterProcessor::activeUserPreset() const {
 void OpenHatterProcessor::loadUserPreset(const juce::ValueTree& state, const juce::String& name) {
     std::vector<std::pair<juce::String, float>> values;
     bool hasExtraAir = false;
-    for (const auto& child : state) {
+    bool hasHissColor = false;
+    bool hasHissDensity = false;
+    bool hasShakerGrain = false;
+    std::ranges::for_each(std::views::iota(0, state.getNumChildren()), [&](int childIdx) {
+        const auto child = state.getChild(childIdx);
         const auto id = child.getProperty("id").toString();
         if (id.isEmpty() || id == openhatter::params::kPreset || id == openhatter::params::kPresetBank || id == openhatter::params::kLockIn)
-            continue;
-        if (id == openhatter::params::kExtraAirType)
-            hasExtraAir = true;
+            return;
+        if (id == openhatter::params::kExtraAirType) hasExtraAir = true;
+        if (id == openhatter::params::kHissColor) hasHissColor = true;
+        if (id == openhatter::params::kHissDensity) hasHissDensity = true;
+        if (id == openhatter::params::kShakerGrain) hasShakerGrain = true;
         values.emplace_back(id, static_cast<float>(child.getProperty("value")));
-    }
-    if (!hasExtraAir)
-        values.emplace_back(openhatter::params::kExtraAirType, 0.0f);
+    });
+    if (!hasExtraAir) values.emplace_back(openhatter::params::kExtraAirType, 0.0f);
+    if (!hasHissColor) values.emplace_back(openhatter::params::kHissColor, 0.0f);
+    if (!hasHissDensity) values.emplace_back(openhatter::params::kHissDensity, 0.35f);
+    if (!hasShakerGrain) values.emplace_back(openhatter::params::kShakerGrain, 0.0f);
     parameterUndo_->beginChange();
     auto lockedParams = paramLockSnapshot();
     if (extendedSettings_.rt.lockMasterSection) {

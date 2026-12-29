@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.10.8
+
+- Cut real-time audio CPU demand by more than half across 64-sample ASIO playback and 24-voice polyphony: refactored `HatEngine` to voice-outer 64-sample sub-span processing, vectorized the 14-mode bronze cymbal bank, 4-mode shell resonators, stereo 4-stage air SVF cascade, split-band sizzle filter, and 4-line Jot FDN reverb with SSE2, added settled-energy modal and silent-tank bypasses, skipped dirty-only delay buffer clears on note-on, replaced per-sample `tanh`/`log(cosh)`/trig calls with a 512-knot cubic LUT and cached block multipliers, cached raw parameter atomic pointers and MIDI CC masks, and enabled `ClangCL` `-O3` on Windows builds.
+- Expanded `More air models` with `Crash Splash`, `Ride Bell`, `Tambourine`, and `Cabasa` (14 air models total), extended `Air Decay` to 5000 ms, and added `Color`, `Density`, and `Grain` shaping controls to the `Layers` view.
+
 ## v4.10.7
 
 - The MIDI monitor now names MIDI 60 `C3`, as the DAW does. MIDI 60 is the base note: it plays the hat as set, Preview plays it before the first MIDI note, and `Key tracking` transposes other notes from it.

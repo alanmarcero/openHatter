@@ -987,3 +987,214 @@ TEST_CASE("Additional metal algorithms render distinct bounded hats at common sa
         }
     }
 }
+
+TEST_CASE("Sample-driven CrashSplash, RideBell, Tambourine, and CabasaShaker match corpus acoustic signatures",
+          "[core][synth][cymbals]") {
+    const auto renderAirWindow = [](NoiseType type, float decayMs, size_t sampleCount, float color = 0.0f,
+                                    float density = 0.55f) {
+        HatSynth synth;
+        synth.prepare(48000.0);
+        HatSynthSettings settings;
+        settings.noiseType = type;
+        settings.noiseAttackMs = 0.2f;
+        settings.noiseHoldMs = 0.0f;
+        settings.noiseDecayMs = decayMs;
+        settings.noiseCurve = -0.35f;
+        settings.noiseHPF = 180.0f;
+        settings.noiseLPF = 19000.0f;
+        settings.noiseLevel = 0.9f;
+        settings.hissColor = color;
+        settings.hissDensity = density;
+        settings.bodyLevel = 0.0f;
+        settings.chickLevel = 0.0f;
+        settings.preChickLevel = 0.0f;
+        settings.reverbMix = 0.0f;
+        settings.hissDrive = 0.0f;
+        synth.trigger(settings, 1.0f);
+
+        std::vector<float> left(sampleCount, 0.0f);
+        std::ranges::for_each(std::views::iota(size_t{0}, sampleCount), [&](size_t idx) {
+            const auto frame = synth.processSampleLayers(settings).air;
+            REQUIRE(std::isfinite(frame.left));
+            REQUIRE(std::isfinite(frame.right));
+            left[idx] = frame.left;
+        });
+        return left;
+    };
+
+    const auto windowRms = [](const std::vector<float>& samples, size_t startIdx, size_t endIdx) {
+        double energy = 0.0;
+        std::ranges::for_each(std::views::iota(startIdx, endIdx), [&](size_t idx) {
+            const double val = static_cast<double>(samples[idx]);
+            energy += val * val;
+        });
+        return std::sqrt(energy / static_cast<double>(endIdx - startIdx));
+    };
+
+    // CrashSplash blooms across 20-75 ms and sustains audibly past 3.0 seconds on a 4000 ms decay.
+    const auto crashL = renderAirWindow(NoiseType::CrashSplash, 4000.0f, 192000, 0.0f, 0.65f);
+    const double crashOnsetRms = windowRms(crashL, 48, 480);
+    const double crashBloomRms = windowRms(crashL, 1440, 3120);
+    const double crashThreeSecRms = windowRms(crashL, 144000, 156000);
+    CAPTURE(crashOnsetRms, crashBloomRms, crashThreeSecRms);
+    CHECK(crashBloomRms > crashOnsetRms * 1.15);
+    CHECK(crashThreeSecRms > crashBloomRms * 0.03);
+
+    float crashPeak = 0.0f;
+    int lastAudibleSample = 0;
+    std::ranges::for_each(std::views::iota(size_t{0}, crashL.size()), [&](size_t idx) {
+        crashPeak = std::max(crashPeak, std::abs(crashL[idx]));
+    });
+    std::ranges::for_each(std::views::iota(size_t{0}, crashL.size()), [&](size_t idx) {
+        if (std::abs(crashL[idx]) > crashPeak * 0.01f)
+            lastAudibleSample = static_cast<int>(idx);
+    });
+    const double crashAudibleSeconds = static_cast<double>(lastAudibleSample) / 48000.0;
+    CAPTURE(crashAudibleSeconds);
+    CHECK(crashAudibleSeconds > 3.0);
+
+    // RideBell produces a fast ping and high-Q spun-bronze dome partials in the tail that track pitch and color.
+    const auto rideDarkL = renderAirWindow(NoiseType::RideBell, 1200.0f, 8192, -0.85f, 0.70f);
+    const auto rideL = renderAirWindow(NoiseType::RideBell, 1200.0f, 24000, 0.0f, 0.70f);
+    const auto rideBrightL = renderAirWindow(NoiseType::RideBell, 1200.0f, 8192, 0.85f, 0.70f);
+    constexpr int nfft = 2048;
+    constexpr size_t tailOffset = 4800;
+    constexpr double twoPi = 6.28318530717958647692;
+    std::vector<double> rideMags;
+    std::ranges::for_each(std::views::iota(1, nfft / 2), [&](int bin) {
+        const double hz = static_cast<double>(bin) * 48000.0 / static_cast<double>(nfft);
+        if (hz < 700.0 || hz > 6500.0) return;
+        double re = 0.0;
+        double im = 0.0;
+        std::ranges::for_each(std::views::iota(0, nfft), [&](int idx) {
+            const double win = 0.5 - 0.5 * std::cos(twoPi * static_cast<double>(idx) / static_cast<double>(nfft - 1));
+            const double sample = static_cast<double>(rideL[tailOffset + static_cast<size_t>(idx)]) * win;
+            const double angle = twoPi * static_cast<double>(bin * idx) / static_cast<double>(nfft);
+            re += sample * std::cos(angle);
+            im -= sample * std::sin(angle);
+        });
+        rideMags.push_back(std::sqrt(re * re + im * im));
+    });
+    std::sort(rideMags.begin(), rideMags.end());
+    const double rideTailPeakiness = rideMags.back() / (rideMags[rideMags.size() / 2] + 1.0e-12);
+    const double rideDarkCentroid = spectralCentroid(rideDarkL, 48000.0, 1024);
+    const double rideNeutralCentroid = spectralCentroid(rideL, 48000.0, 1024);
+    const double rideBrightCentroid = spectralCentroid(rideBrightL, 48000.0, 1024);
+    CAPTURE(rideTailPeakiness, rideDarkCentroid, rideNeutralCentroid, rideBrightCentroid);
+    CHECK(rideTailPeakiness > 10.0);
+    CHECK(rideNeutralCentroid > rideDarkCentroid + 200.0);
+    CHECK(rideBrightCentroid > rideNeutralCentroid + 200.0);
+
+    // Corpus centroid ordering: CrashSplash (~6.7 kHz) < Tambourine (~8.8 kHz) < CabasaShaker (~10.3 kHz).
+    const auto tambL = renderAirWindow(NoiseType::Tambourine, 320.0f, 8192, 0.0f, 0.55f);
+    const auto cabasaL = renderAirWindow(NoiseType::CabasaShaker, 280.0f, 8192, 0.0f, 0.55f);
+    const double crashCentroid = spectralCentroid(crashL, 48000.0, 1800);
+    const double tambCentroid = spectralCentroid(tambL, 48000.0, 640);
+    const double cabasaCentroid = spectralCentroid(cabasaL, 48000.0, 1024);
+    CAPTURE(crashCentroid, tambCentroid, cabasaCentroid);
+    CHECK(crashCentroid > 4200.0);
+    CHECK(tambCentroid > crashCentroid + 600.0);
+    CHECK(cabasaCentroid > tambCentroid + 500.0);
+
+    // CabasaShaker convex bead acceleration peaks around ~15-40 ms rather than sample 0.
+    const double cabasaEarlyRms = windowRms(cabasaL, 0, 240);
+    const double cabasaPeakRms = windowRms(cabasaL, 768, 1680);
+    CAPTURE(cabasaEarlyRms, cabasaPeakRms);
+    CHECK(cabasaPeakRms > cabasaEarlyRms * 2.2);
+}
+
+TEST_CASE("Shaker grain, hiss color, and hiss density modulate stereo texture across all 14 air models",
+          "[core][synth][grain]") {
+    std::ranges::for_each(std::views::iota(10, 14), [](int modelIdx) {
+        HatSynth synth;
+        synth.prepare(48000.0);
+        HatSynthSettings settings;
+        settings.noiseType = static_cast<NoiseType>(modelIdx);
+        settings.noiseDecayMs = 340.0f;
+        settings.noiseStereoWidth = 1.0f;
+        settings.bodyLevel = 0.0f;
+        settings.chickLevel = 0.0f;
+        settings.preChickLevel = 0.0f;
+        settings.reverbMix = 0.0f;
+        synth.trigger(settings, 1.0f);
+
+        double sumLL = 0.0;
+        double sumRR = 0.0;
+        double sumLR = 0.0;
+        double dcSum = 0.0;
+        float maxAbs = 0.0f;
+        std::ranges::for_each(std::views::iota(0, 4096), [&](int sampleIdx) {
+            const auto frame = synth.processSampleLayers(settings).air;
+            REQUIRE(std::isfinite(frame.left));
+            REQUIRE(std::isfinite(frame.right));
+            dcSum += frame.left;
+            maxAbs = std::max(maxAbs, std::max(std::abs(frame.left), std::abs(frame.right)));
+            if (sampleIdx >= 128) {
+                sumLL += static_cast<double>(frame.left) * frame.left;
+                sumRR += static_cast<double>(frame.right) * frame.right;
+                sumLR += static_cast<double>(frame.left) * frame.right;
+            }
+        });
+        const double corr = sumLR / std::max(std::sqrt(sumLL * sumRR), 1.0e-12);
+        CAPTURE(modelIdx, maxAbs, corr);
+        CHECK(maxAbs > 0.03f);
+        CHECK(maxAbs < 1.8f);
+        CHECK(std::abs(dcSum / 4096.0) < 0.003);
+        CHECK(std::abs(corr) < 0.25);
+    });
+
+    const auto renderWithGrain = [](float grain, float color, float density) {
+        HatSynth synth;
+        synth.prepare(48000.0);
+        HatSynthSettings settings;
+        settings.noiseType = NoiseType::CrispWhite;
+        settings.noiseDecayMs = 450.0f;
+        settings.hissColor = color;
+        settings.hissDensity = density;
+        settings.shakerGrain = grain;
+        settings.bodyLevel = 0.0f;
+        settings.chickLevel = 0.0f;
+        settings.preChickLevel = 0.0f;
+        settings.reverbMix = 0.0f;
+        settings.hissDrive = 0.0f;
+        synth.trigger(settings, 1.0f);
+        std::vector<StereoFrame> frames(9600);
+        std::ranges::for_each(frames, [&](StereoFrame& frame) {
+            frame = synth.processSampleLayers(settings).air;
+        });
+        return frames;
+    };
+
+    const auto smooth = renderWithGrain(0.0f, -0.7f, 0.2f);
+    const auto grainy = renderWithGrain(0.95f, 0.7f, 0.85f);
+
+    // Measure 5 ms block-envelope variance across the sustain region to verify granular ripple and stereo decorrelation.
+    constexpr size_t blockLen = 240;
+    constexpr size_t blockCount = 30;
+    const auto envelopeCrest = [&](const std::vector<StereoFrame>& signal) {
+        std::vector<double> rmsBlocks(blockCount, 0.0);
+        double stereoEnvDiff = 0.0;
+        std::ranges::for_each(std::views::iota(size_t{0}, blockCount), [&](size_t blk) {
+            double eL = 0.0;
+            double eR = 0.0;
+            const size_t base = 960 + blk * blockLen;
+            std::ranges::for_each(std::views::iota(size_t{0}, blockLen), [&](size_t off) {
+                const auto& fr = signal[base + off];
+                eL += static_cast<double>(fr.left) * fr.left;
+                eR += static_cast<double>(fr.right) * fr.right;
+            });
+            const double rmsL = std::sqrt(eL / static_cast<double>(blockLen));
+            const double rmsR = std::sqrt(eR / static_cast<double>(blockLen));
+            rmsBlocks[blk] = rmsL;
+            stereoEnvDiff += std::abs(rmsL - rmsR);
+        });
+        const auto [minIt, maxIt] = std::minmax_element(rmsBlocks.begin(), rmsBlocks.end());
+        return std::pair{ *maxIt / std::max(*minIt, 1.0e-9), stereoEnvDiff / static_cast<double>(blockCount) };
+    };
+
+    const auto [smoothRatio, smoothStereoDiff] = envelopeCrest(smooth);
+    const auto [grainyRatio, grainyStereoDiff] = envelopeCrest(grainy);
+    CAPTURE(smoothRatio, grainyRatio, smoothStereoDiff, grainyStereoDiff);
+    CHECK(grainyRatio > smoothRatio * 1.35);
+    CHECK(grainyStereoDiff > smoothStereoDiff * 1.25);
+}

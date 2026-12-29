@@ -51,6 +51,9 @@ private:
     Knob noiseLPF_;
     Knob noiseWidth_;
     Knob noiseLevel_;
+    Knob hissColor_;
+    Knob hissDensity_;
+    Knob shakerGrain_;
 
     // Spun bronze body & stick articulation
     Knob bodyLevel_;

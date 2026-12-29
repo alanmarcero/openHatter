@@ -1,6 +1,6 @@
 # openHatter
 
-A tunable spun-bronze and air hi-hat synthesizer plugin for electronic and trance drums, combining a 10-model air engine, modal bronze shell resonators, and pitch-tracking stick strikes.
+A tunable spun-bronze and air hi-hat synthesizer plugin for electronic and trance drums, combining a 14-model air engine, modal bronze shell resonators, and pitch-tracking stick strikes.
 
 [Download latest release](https://github.com/alanmarcero/openHatter/releases/latest) | [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager/releases/latest) | [All plugins](https://alanmarcero.com/plugins)
 
@@ -13,7 +13,7 @@ openHatter synthesizes closed ticks, off-beat open hats, rides, and held cymbal 
 The `Hat` view displays an animated off-beat cymbal synchronized to the host clock (138 BPM in standalone), live Air and Body decay meters, a MIDI input monitor, the draggable ADSR `Amplitude envelope`, and the master `Output` strip. Select `One-shot` to play natural tails (release capped at 800 ms) or `Hold notes` to sustain until a matching MIDI note-off (release up to 20 s).
 
 The `Layers` view separates the air tail from the bronze body and stick articulation:
-- Air tail offers 8 models under `Air type` (`909 Crisp`, `Anjuna Silk`, `Velvet Shimmer`, `Lo-Fi Crunch`, `808 Analog Metal`, `Bronze Shimmer`, `Trance Sizzle`, `Spectral Wash`) plus 2 under `More air models` (`Pulse Stack`, `Digital Metal`). DSP uses 4x oversampled PolyBLEP metal oscillators, TPT ZDF state-variable filters, and split-band ADAA saturation.
+- Air tail offers 8 models under `Air type` (`909 Crisp`, `Anjuna Silk`, `Velvet Shimmer`, `Lo-Fi Crunch`, `808 Analog Metal`, `Bronze Shimmer`, `Trance Sizzle`, `Spectral Wash`) plus 6 under `More air models` (`Pulse Stack`, `Digital Metal`, `Crash Splash`, `Ride Bell`, `Tambourine`, `Cabasa`), with `Color`, `Density`, and `Grain` controls. DSP uses 4x oversampled PolyBLEP metal oscillators, TPT ZDF state-variable filters, and split-band ADAA saturation.
 - Bronze body pairs a 14-mode bronze cymbal bank with 4 shell resonators and fractional MIDI `Key tracking` (0 to 100%). MIDI 60 (`C3`) plays the hat as set; other notes transpose from it.
 - Stick contact selects `Crisp Stick`, `Pedal Foot`, or `Laser Tick` with 1 to 5 micro-bounce strikes, bounce spread, decay, humanization, and stereo pan spread.
 
@@ -28,7 +28,7 @@ Audio routing exposes the main stereo `Output` plus three optional auxiliary ste
 | View | Controls | Range / options |
 | --- | --- | --- |
 | Hat | Amplitude envelope (`One-shot` / `Hold notes`), Output strip | Attack 0.05-20 ms, Decay 1-600 ms, Sustain 0-100%, Release 0-20 s; Width 0-200%, 3-band note EQ (+/-12 dB), Limiter ceiling -12 to 0 dB, Output gain -36 to +12 dB |
-| Layers (Air tail) | Air type, More air models, Decay, Low-pass, Air level; Advanced: Attack, Hold, Curve, High-pass, Air width | 10 models, Decay 20-2400 ms, HPF 60 Hz-6 kHz, LPF 1.5-20 kHz, Hold 0-120 ms, Air width 0-200% |
+| Layers (Air tail) | Air type, More air models, Decay, Low-pass, Air level, Color, Density, Grain; Advanced: Attack, Hold, Curve, High-pass, Air width | 14 models, Decay 20-5000 ms, Color -100% to +100%, Density/Grain 0-100%, HPF 60 Hz-6 kHz, LPF 1.5-20 kHz, Hold 0-120 ms, Air width 0-200% |
 | Layers (Body & stick) | Body level, Body tone, Body decay, Contact, Strikes, Stick tone, Stick level; Advanced: Bounce spread/decay/level/pan, Humanize, Key tracking | Body decay 25-900 ms, 3 contact types, 1-5 strikes, Stick tone 1-14 kHz, Bounce spread 2-45 ms, Key tracking 0-100% |
 | Pattern | Roll on/off, Division, Velocity curve | `1/8`, `1/16`, `1/32`; Velocity 0.25-4.0 |
 | Effects | Exciter (type, drive, sheen, mix), Dynamics (threshold, ratio, attack, release, makeup, mix), Space (size, decay, damping, gate, mix, echo mix, reverse sync/mix) | 4 exciter curves, Comp threshold -40 to 0 dB (1:1-20:1), Reverb decay 50-2500 ms, Gate Off or up to 1500 ms, 5 reverse modes |

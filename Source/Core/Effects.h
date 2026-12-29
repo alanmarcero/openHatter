@@ -26,6 +26,65 @@ enum class ReverseSyncMode {
 // Anti-Aliasing Primitives (Polyphase 4x Halfband Oversampler & ADAA-1 Tanh)
 // ============================================================================
 
+namespace detail {
+
+struct TanhLut {
+    static constexpr int kEntries = 512;
+    static constexpr float kMaxU = 10.24f;
+    static constexpr float kStep = kMaxU / static_cast<float>(kEntries);
+    static constexpr float kInvStep = 1.0f / kStep;
+    static constexpr float kLn2 = 0.69314718f;
+
+    struct Knot {
+        float f1 = 0.0f;
+        float f0 = 0.0f;
+        float c2 = 0.0f;
+        float c3 = 0.0f;
+    };
+
+    std::array<Knot, kEntries + 1> knots{};
+
+    TanhLut() noexcept {
+        for (int i = 0; i <= kEntries; ++i) {
+            const double u = static_cast<double>(i) * static_cast<double>(kStep);
+            const double e = std::exp(-2.0 * u);
+            const double t = (1.0 - e) / (1.0 + e);
+            const double sech2 = 1.0 - t * t;
+            knots[static_cast<size_t>(i)] = {
+                static_cast<float>(u + std::log1p(e) - 0.69314718055994530942),
+                static_cast<float>(t),
+                static_cast<float>(0.5 * sech2),
+                static_cast<float>((-t * sech2) * (1.0 / 3.0))
+            };
+        }
+    }
+};
+
+inline const TanhLut kTanhLut{};
+
+[[nodiscard]] inline float fastLogCoshF(float x) noexcept {
+    const float u = std::abs(x);
+    if (u >= TanhLut::kMaxU)
+        return u - TanhLut::kLn2;
+    const int idx = static_cast<int>(u * TanhLut::kInvStep);
+    const float du = u - static_cast<float>(idx) * TanhLut::kStep;
+    const auto& k = kTanhLut.knots[static_cast<size_t>(idx)];
+    return k.f1 + du * (k.f0 + du * (k.c2 + du * k.c3));
+}
+
+[[nodiscard]] inline float fastTanhF(float x) noexcept {
+    const float u = std::abs(x);
+    if (u >= TanhLut::kMaxU)
+        return x >= 0.0f ? 1.0f : -1.0f;
+    const int idx = static_cast<int>(u * TanhLut::kInvStep);
+    const float du = u - static_cast<float>(idx) * TanhLut::kStep;
+    const auto& k = kTanhLut.knots[static_cast<size_t>(idx)];
+    const float mag = k.f0 + du * (2.0f * k.c2 + du * 3.0f * k.c3);
+    return x >= 0.0f ? mag : -mag;
+}
+
+} // namespace detail
+
 struct AdaaTanh {
     float prevInput = 0.0f;
     float prevAntideriv = 0.0f;
@@ -42,8 +101,7 @@ struct AdaaTanh {
     }
 
     [[nodiscard]] static float antiderivative(float input) noexcept {
-        const float magnitude = std::abs(input);
-        return magnitude + std::log1pf(std::exp(-2.0f * magnitude)) - 0.69314718f;
+        return detail::fastLogCoshF(input);
     }
 
     [[nodiscard]] float process(float input) noexcept {
@@ -52,7 +110,7 @@ struct AdaaTanh {
             primed = true;
             prevInput = input;
             prevAntideriv = currentAntideriv;
-            return std::tanh(input);
+            return detail::fastTanhF(input);
         }
         const float delta = input - prevInput;
         const float midpoint = 0.5f * (input + prevInput);
@@ -60,7 +118,7 @@ struct AdaaTanh {
         prevInput = input;
         prevAntideriv = currentAntideriv;
         if (std::abs(delta) < 1.0e-4f)
-            return std::tanh(midpoint);
+            return detail::fastTanhF(midpoint);
         return std::clamp(antiderivDiff / delta, -1.0f, 1.0f);
     }
 
@@ -68,12 +126,13 @@ struct AdaaTanh {
     [[nodiscard]] float process(float input, size_t span) noexcept {
         if (span <= 1)
             return process(input);
-        const float older = spanInputs[(spanWrite + spanInputs.size() - std::min(span, spanInputs.size())) % spanInputs.size()];
+        constexpr size_t kMask = 7u;
+        const float older = spanInputs[(spanWrite - std::min(span, spanInputs.size())) & kMask];
         spanInputs[spanWrite] = input;
-        spanWrite = (spanWrite + 1) % spanInputs.size();
+        spanWrite = (spanWrite + 1) & kMask;
         const float delta = input - older;
         if (std::abs(delta) < 1.0e-4f)
-            return std::tanh(0.5f * (input + older));
+            return detail::fastTanhF(0.5f * (input + older));
         return std::clamp((antiderivative(input) - antiderivative(older)) / delta, -1.0f, 1.0f);
     }
 };
@@ -153,6 +212,8 @@ public:
     [[nodiscard]] float processSample(float input, DistortionType type, float drive, float tone, double sampleRate) noexcept;
 
 private:
+    void updateCoeffs(float drive, float tone, double baseRate) noexcept;
+
     Oversampler4x oversampler_{};
     float preEmphasisState_ = 0.0f;
     float deEmphasisState_ = 0.0f;
@@ -160,6 +221,24 @@ private:
     float exciterHpState_ = 0.0f;
     std::array<float, 32> wetDelay_{};
     size_t wetWrite_ = 0;
+    int silentSamples_ = 64;
+
+    float cachedDrive_ = -1.0f;
+    float cachedTone_ = -10.0f;
+    double cachedRate_ = -1.0;
+    float preGain_ = 1.0f;
+    float shelfBoost_ = 1.0f;
+    float invShelfBoost_ = 1.0f;
+    float preG_ = 0.0f;
+    float deG_ = 0.0f;
+    float hpAlpha_ = 0.0f;
+    float trim_ = 1.0f;
+    float toneAlpha_ = 0.0f;
+    float tiltScale_ = 1.0f;
+    float tapeBias_ = 0.0f;
+    float tapeBiasTanh_ = 0.0f;
+    size_t lagWhole_ = 0;
+    float lagFrac_ = 0.0f;
 };
 
 // ============================================================================
@@ -186,6 +265,12 @@ public:
 private:
     double sampleRate_ = 48000.0;
     float envelopeDb_ = -100.0f;
+    float cachedAttackMs_ = -1.0f;
+    float cachedReleaseMs_ = -1.0f;
+    float cachedMakeupDb_ = -100.0f;
+    float attackCoeff_ = 0.0f;
+    float releaseCoeff_ = 0.0f;
+    float makeupLin_ = 1.0f;
 };
 
 // ============================================================================
@@ -217,7 +302,11 @@ private:
         double z1L = 0.0, z2L = 0.0, z1R = 0.0, z2R = 0.0;
         float smoothedLogFreq = 0.0f;
         float smoothedDb = 0.0f;
+        float lastTargetHz = -1.0f;
+        float lastTargetLogFreq = 0.0f;
         bool initialized = false;
+        bool settled = false;
+        bool isUnity = true;
     };
 
     void updateBand(Band& band, BandType type, float minHz, float maxHz, float targetHz, float targetDb) noexcept;
@@ -249,6 +338,10 @@ public:
 private:
     double sampleRate_ = 48000.0;
     float gain_ = 1.0f;
+    float cachedCeilingDb_ = -100.0f;
+    float cachedReleaseMs_ = -1.0f;
+    float ceiling_ = 1.0f;
+    float releaseCoeff_ = 0.0f;
 };
 
 // ============================================================================

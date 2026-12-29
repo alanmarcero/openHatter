@@ -10,6 +10,7 @@
 #include "AbCompare.h"
 #include "HatEngine.h"
 #include "ParameterUndo.h"
+#include "Parameters.h"
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -122,6 +123,7 @@ public:
 
     juce::AudioProcessorValueTreeState parameters;
     MidiCcMapping midiCc{parameters};
+    openhatter::params::ParamRefs paramRefs_{parameters};
 
     std::atomic<float> displayPeak{ 0.0f };
     std::atomic<float> displayBeatPhase{ -1.0f };

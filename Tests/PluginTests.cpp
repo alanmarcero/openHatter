@@ -243,7 +243,7 @@ TEST_CASE("Control labels name the right controls and match the host names", "[p
             && processor.parameters.getParameter(component.getComponentID()) != nullptr;
     };
     const auto everyControl = findAll(*editor, false, isBound);
-    REQUIRE(everyControl.size() == 57);
+    REQUIRE(everyControl.size() == 60);
     std::ranges::for_each(everyControl, [&](juce::Component* control) {
         const auto hostName = processor.parameters.getParameter(control->getComponentID())->getName(64);
         INFO(control->getName() << " is " << hostName << " in the host");
@@ -267,7 +267,7 @@ TEST_CASE("Control labels name the right controls and match the host names", "[p
     std::vector<juce::String> names;
     std::ranges::transform(findAll(*editor, true, isBound), std::back_inserter(names),
                            [](juce::Component* control) { return control->getName(); });
-    REQUIRE(names.size() == 23);
+    REQUIRE(names.size() == 26);
     std::ranges::sort(names);
     CHECK(std::ranges::adjacent_find(names) == names.end());
 }
@@ -1698,7 +1698,7 @@ TEST_CASE("Every control has a tooltip and a spoken title, and knobs take keyboa
         return dynamic_cast<juce::Slider*>(&component) != nullptr || dynamic_cast<juce::ComboBox*>(&component) != nullptr
             || dynamic_cast<juce::Button*>(&component) != nullptr;
     });
-    REQUIRE(controls.size() == 86);
+    REQUIRE(controls.size() == 89);
     std::ranges::for_each(controls, [](juce::Component* control) {
         INFO(control->getName() << " " << control->getComponentID());
         // JUCE speaks a button's text when the button has no title.
@@ -2805,4 +2805,144 @@ TEST_CASE("Every parameter round-trips formatted text, parses plain zero, and ig
     REQUIRE(processor.midiCc.overrideFor(openhatter::params::kOutputGain).has_value());
     gainSlider->setValue(static_cast<double>(defaultGainDb), juce::sendNotificationSync);
     CHECK_FALSE(processor.midiCc.overrideFor(openhatter::params::kOutputGain).has_value());
+}
+
+TEST_CASE("Expanded cymbal and shaker air models, air tone/grain controls, and 5-second crash tails work allocation-free",
+          "[plugin][dsp][cymbals][realtime]") {
+    namespace ids = openhatter::params;
+    OpenHatterProcessor processor;
+
+    auto* extraAir = dynamic_cast<juce::AudioParameterChoice*>(processor.parameters.getParameter(ids::kExtraAirType));
+    REQUIRE(extraAir != nullptr);
+    REQUIRE(extraAir->choices == juce::StringArray{
+        "Off", "Pulse Stack", "Digital Metal", "Crash Splash", "Ride Bell", "Tambourine", "Cabasa"
+    });
+
+    auto* airDecay = processor.parameters.getParameter(ids::kNoiseDecay);
+    auto* airColor = processor.parameters.getParameter(ids::kHissColor);
+    auto* airDensity = processor.parameters.getParameter(ids::kHissDensity);
+    auto* airGrain = processor.parameters.getParameter(ids::kShakerGrain);
+    REQUIRE(airDecay != nullptr);
+    REQUIRE(airColor != nullptr);
+    REQUIRE(airDensity != nullptr);
+    REQUIRE(airGrain != nullptr);
+
+    CHECK_THAT(airDecay->convertFrom0to1(1.0f), WithinAbs(5000.0f, 0.01f));
+    CHECK(airDecay->getText(1.0f, 32) == "5.00 s");
+    CHECK(airDecay->getText(airDecay->getValueForText("4.25 s"), 32) == "4.25 s");
+    CHECK(airColor->getText(airColor->convertTo0to1(-0.45f), 32) == "-45%");
+    CHECK(airColor->getText(airColor->getValueForText("+45%"), 32) == "+45%");
+    CHECK(airDensity->getText(airDensity->getDefaultValue(), 32) == "35%");
+    CHECK(airDensity->getText(airDensity->getValueForText("72%"), 32) == "72%");
+    CHECK(airGrain->getText(airGrain->getDefaultValue(), 32) == "0%");
+    CHECK(airGrain->getText(airGrain->getValueForText("64%"), 32) == "64%");
+
+    const auto setPlain = [&](const char* id, float plain) {
+        auto* p = processor.parameters.getParameter(id);
+        REQUIRE(p != nullptr);
+        p->setValueNotifyingHost(p->convertTo0to1(plain));
+    };
+
+    // Verify readSettings maps all 6 extra air choices to NoiseType 8..13 and reads Color, Density, and Grain.
+    setPlain(ids::kHissColor, 0.42f);
+    setPlain(ids::kHissDensity, 0.78f);
+    setPlain(ids::kShakerGrain, 0.55f);
+    std::ranges::for_each(std::views::iota(1, 7), [&](int choiceIdx) {
+        setPlain(ids::kExtraAirType, static_cast<float>(choiceIdx));
+        const auto mapped = openhatter::params::readSettings(processor.parameters);
+        CHECK(static_cast<int>(mapped.synth.noiseType) == 7 + choiceIdx);
+        CHECK_THAT(mapped.synth.hissColor, WithinAbs(0.42f, 0.011f));
+        CHECK_THAT(mapped.synth.hissDensity, WithinAbs(0.78f, 0.011f));
+        CHECK_THAT(mapped.synth.shakerGrain, WithinAbs(0.55f, 0.011f));
+    });
+
+    // Verify zero real-time heap allocations across all 14 air models (0..13) with grain active.
+    processor.prepareToPlay(48000.0, 512);
+    juce::AudioBuffer<float> warmBuffer(2, 512);
+    juce::MidiBuffer warmMidi;
+    warmMidi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(110)), 0);
+    processor.processBlock(warmBuffer, warmMidi);
+    warmMidi.clear();
+    pluginCallbackAllocations.store(0, std::memory_order_relaxed);
+    countPluginCallbackAllocations = true;
+    processor.processBlock(warmBuffer, warmMidi);
+    countPluginCallbackAllocations = false;
+    const auto baselineAllocs = pluginCallbackAllocations.load(std::memory_order_relaxed);
+
+    juce::AudioBuffer<float> blockBuffer(2, 512);
+    std::ranges::for_each(std::views::iota(0, 14), [&](int modelIdx) {
+        const bool isExtra = modelIdx >= 8;
+        const int baseChoice = isExtra ? 0 : modelIdx;
+        const int extraChoice = isExtra ? (modelIdx - 7) : 0;
+        setPlain(ids::kNoiseType, static_cast<float>(baseChoice));
+        setPlain(ids::kExtraAirType, static_cast<float>(extraChoice));
+        setPlain(ids::kNoiseDecay, 420.0f);
+        setPlain(ids::kShakerGrain, 0.50f);
+
+        juce::MidiBuffer noteOn;
+        noteOn.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(110)), 0);
+        pluginCallbackAllocations.store(0, std::memory_order_relaxed);
+        countPluginCallbackAllocations = true;
+        processor.processBlock(blockBuffer, noteOn);
+        countPluginCallbackAllocations = false;
+        const auto modelAllocs = pluginCallbackAllocations.load(std::memory_order_relaxed);
+
+        CAPTURE(modelIdx, modelAllocs, baselineAllocs);
+        CHECK(modelAllocs == baselineAllocs);
+        CHECK(blockBuffer.getMagnitude(0, 512) > 0.005f);
+    });
+
+    // Verify a 4000 ms CrashSplash hit rings past 2.5 seconds cleanly through OpenHatterProcessor.
+    OpenHatterProcessor crashProc;
+    const auto setCrashParam = [&](const char* id, float plain) {
+        auto* p = crashProc.parameters.getParameter(id);
+        REQUIRE(p != nullptr);
+        p->setValueNotifyingHost(p->convertTo0to1(plain));
+    };
+    setCrashParam(ids::kExtraAirType, 3.0f);
+    setCrashParam(ids::kNoiseDecay, 4000.0f);
+    setCrashParam(ids::kNoiseLevel, 0.9f);
+    setCrashParam(ids::kHissDensity, 0.7f);
+    setCrashParam(ids::kShakerGrain, 0.0f);
+    setCrashParam(ids::kReverbMix, 0.0f);
+    setCrashParam(ids::kEchoMix, 0.0f);
+    crashProc.prepareToPlay(48000.0, 1024);
+    CHECK(crashProc.getTailLengthSeconds() > 4.0);
+
+    juce::AudioBuffer<float> crashBuf(2, 1024);
+    juce::MidiBuffer hitMidi;
+    hitMidi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(112)), 0);
+    float peakAfterTwoPointSixSec = 0.0f;
+    std::ranges::for_each(std::views::iota(0, 160), [&](int blockIdx) {
+        crashProc.processBlock(crashBuf, hitMidi);
+        hitMidi.clear();
+        if (blockIdx >= 125)
+            peakAfterTwoPointSixSec = std::max(peakAfterTwoPointSixSec, crashBuf.getMagnitude(0, 1024));
+    });
+    CHECK(peakAfterTwoPointSixSec > 0.008f);
+
+    // Verify UI bounds and labels for Color, Density, Grain, and More air models at minimum 900x700 size.
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    REQUIRE(editor != nullptr);
+    editor->setSize(900, 700);
+    auto* layersBtn = findButton(*editor, "Layers");
+    auto* advBtn = findButton(*editor, "Advanced controls");
+    REQUIRE(layersBtn != nullptr);
+    REQUIRE(advBtn != nullptr);
+    click(*layersBtn);
+    if (!advBtn->getToggleState()) click(*advBtn);
+
+    std::vector<juce::Rectangle<int>> targets;
+    checkVisibleControls(*editor, *editor, targets);
+    std::ranges::for_each(std::array<std::pair<const char*, const char*>, 3>{{
+        { ids::kHissColor, "Color" },
+        { ids::kHissDensity, "Density" },
+        { ids::kShakerGrain, "Grain" }
+    }}, [&](const auto& spec) {
+        auto* control = findOne(*editor, true, [&](juce::Component& comp) {
+            return comp.getComponentID() == spec.first;
+        });
+        CHECK(control->getName() == spec.second);
+        CHECK(editor->getLocalBounds().contains(editor->getLocalArea(control, control->getLocalBounds())));
+    });
 }

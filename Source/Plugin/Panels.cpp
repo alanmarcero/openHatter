@@ -156,6 +156,9 @@ HatSynthPanel::HatSynthPanel(OpenHatterProcessor& processor)
       noiseLPF_(processor.parameters, params::kNoiseLPF, "Low-pass", theme::kAccentAqua),
       noiseWidth_(processor.parameters, params::kNoiseStereoWidth, "Air width", theme::kAccentAqua),
       noiseLevel_(processor.parameters, params::kNoiseLevel, "Air level", theme::kAccentAqua),
+      hissColor_(processor.parameters, params::kHissColor, "Color", theme::kAccentAqua),
+      hissDensity_(processor.parameters, params::kHissDensity, "Density", theme::kAccentAqua),
+      shakerGrain_(processor.parameters, params::kShakerGrain, "Grain", theme::kAccentAqua),
       bodyLevel_(processor.parameters, params::kBodyLevel, "Body level", theme::kAccentBrass),
       bodyTone_(processor.parameters, params::kBodyTone, "Body tone", theme::kAccentBrass),
       bodyDecay_(processor.parameters, params::kBodyDecay, "Body decay", theme::kAccentBrass),
@@ -190,10 +193,13 @@ HatSynthPanel::HatSynthPanel(OpenHatterProcessor& processor)
       bodyLevelDependents_(*processor.parameters.getParameter(params::kBodyLevel), "Raise Body level to hear this.",
                            { &bodyTone_, &bodyDecay_ }) {
     noiseType_.setTooltip("Choose the air model. Set More air models to Off to use this choice.");
-    extraAirType_.setTooltip("Choose Pulse Stack or Digital Metal, or Off to use Air type.");
+    extraAirType_.setTooltip("Choose an extended metal, cymbal, or shaker air model, or Off to use Air type.");
     noiseDecay_.setTooltip("Set how long the air tail rings after each hit.");
     noiseLPF_.setTooltip("Cut the air above this frequency. Lower values darken the tail.");
     noiseLevel_.setTooltip("Set the level of the air tail.");
+    hissColor_.setTooltip("Tilt the air model from warm dark bronze to bright crystal sheen.");
+    hissDensity_.setTooltip("Set the modal cluster, detune, or comb density of the air model.");
+    shakerGrain_.setTooltip("Add stereo bead and jingle granular envelope ripple across the air layer.");
     noiseAttack_.setTooltip("Fade the air in over this time at the start of each hit.");
     noiseHold_.setTooltip("Hold the air at full level for this time before it decays.");
     noiseCurve_.setTooltip("Shape the air decay. Negative values drop fast and then trail off. Positive values stay loud longer.");
@@ -215,9 +221,9 @@ HatSynthPanel::HatSynthPanel(OpenHatterProcessor& processor)
     playModeBadge_.setFont(juce::FontOptions(14.5f, juce::Font::bold));
     playModeBadge_.setJustificationType(juce::Justification::centred);
     playModeBadge_.setColour(juce::Label::backgroundColourId, theme::kBackground);
-    std::ranges::for_each(std::array<juce::Component*, 24>{
+    std::ranges::for_each(std::array<juce::Component*, 27>{
              &noiseType_, &extraAirType_, &noiseAttack_, &noiseHold_, &noiseDecay_, &noiseCurve_, &noiseHPF_, &noiseLPF_,
-             &noiseWidth_, &noiseLevel_,
+             &noiseWidth_, &noiseLevel_, &hissColor_, &hissDensity_, &shakerGrain_,
              &bodyLevel_, &bodyTone_, &bodyDecay_, &preBursts_, &preSpread_, &preDecay_, &preJitter_,
              &flamSpread_, &keyTracking_, &preLevel_, &clickType_, &clickLevel_, &clickFreq_,
              &playModeBadge_ },
@@ -229,8 +235,9 @@ HatSynthPanel::HatSynthPanel(OpenHatterProcessor& processor)
 
 void HatSynthPanel::setAdvancedMode(bool advanced) {
     advanced_ = advanced;
-    std::ranges::for_each(std::array<juce::Component*, 11>{
+    std::ranges::for_each(std::array<juce::Component*, 14>{
              &noiseAttack_, &noiseHold_, &noiseCurve_, &noiseHPF_, &noiseWidth_,
+             &hissColor_, &hissDensity_, &shakerGrain_,
              &preSpread_, &preDecay_, &preJitter_, &flamSpread_, &keyTracking_, &preLevel_ },
         [advanced](juce::Component* knob) { knob->setVisible(advanced); });
     resized();
@@ -267,6 +274,7 @@ void HatSynthPanel::resized() {
         layoutRows(air, {
             { &noiseDecay_, &noiseLPF_, &noiseLevel_ },
             { &noiseAttack_, &noiseHold_, &noiseCurve_ },
+            { &hissColor_, &hissDensity_, &shakerGrain_ },
             { &noiseHPF_, &noiseWidth_ }
         });
         layoutRows(stick, {

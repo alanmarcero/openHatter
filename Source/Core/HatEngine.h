@@ -152,6 +152,7 @@ private:
     };
 
     std::vector<VoiceSlot> voices_{ static_cast<size_t>(kMaxVoices) };
+    uint32_t activeVoicesMask_ = 0;
     size_t lastTriggeredVoice_ = 0;
     DistortionShaper distL_;
     DistortionShaper distR_;
@@ -160,7 +161,10 @@ private:
     BrickwallLimiter limiter_;
     std::vector<float> echoBufferL_;
     std::vector<float> echoBufferR_;
+    size_t echoMask_ = 0;
     size_t echoWriteIndex_ = 0;
+    float echoHpAlpha_ = 0.03f;
+    float echoLpAlpha_ = 0.68f;
     float echoHpL_ = 0.0f;
     float echoHpR_ = 0.0f;
     float echoLpL_ = 0.0f;

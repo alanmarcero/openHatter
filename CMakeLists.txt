@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(OpenHatter VERSION 4.10.7 LANGUAGES C CXX)
+project(OpenHatter VERSION 4.10.8 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,6 +8,12 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 if(MSVC)
     add_compile_options(/utf-8)
+    add_compile_definitions(_USE_MATH_DEFINES NOMINMAX)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        add_compile_options(
+            $<$<COMPILE_LANGUAGE:CXX>:/clang:-fdelayed-template-parsing>
+            $<$<COMPILE_LANGUAGE:CXX>:/clang:-Wno-delayed-template-parsing-in-cxx20>)
+    endif()
 endif()
 
 option(OH_BUILD_PLUGIN "Build the plugin" ON)
@@ -22,6 +28,15 @@ add_library(openhatter_core STATIC
     Source/Core/HatEngine.cpp)
 target_include_directories(openhatter_core PUBLIC Source/Core)
 set_target_properties(openhatter_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(openhatter_core PRIVATE $<$<NOT:$<CONFIG:Debug>>:/O2> $<$<NOT:$<CONFIG:Debug>>:/clang:-O3>)
+    else()
+        target_compile_options(openhatter_core PRIVATE $<$<NOT:$<CONFIG:Debug>>:/O2> $<$<NOT:$<CONFIG:Debug>>:/Oi> $<$<NOT:$<CONFIG:Debug>>:/Ot>)
+    endif()
+else()
+    target_compile_options(openhatter_core PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O3>)
+endif()
 
 if(OH_BUILD_PLUGIN)
     FetchContent_Declare(juce
@@ -76,6 +91,14 @@ if(OH_BUILD_PLUGIN)
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0)
 
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(OpenHatter PRIVATE $<$<NOT:$<CONFIG:Debug>>:/clang:-O3>)
+    endif()
+    set(OH_LTO_FLAGS juce::juce_recommended_lto_flags)
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        set(OH_LTO_FLAGS "")
+    endif()
+
     target_link_libraries(OpenHatter
         PRIVATE
             openhatter_core
@@ -85,7 +108,7 @@ if(OH_BUILD_PLUGIN)
             juce::juce_gui_basics
         PUBLIC
             juce::juce_recommended_config_flags
-            juce::juce_recommended_lto_flags
+            ${OH_LTO_FLAGS}
             juce::juce_recommended_warning_flags)
 
     openam_configure_audio_drivers(OpenHatter)

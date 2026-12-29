@@ -1,5 +1,6 @@
 #include "HatEngine.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -200,9 +201,16 @@ void HatEngine::prepare(double sampleRate) {
     const int maxReverseSamples = static_cast<int>(sampleRate * 2.0);
     reversePreviewL_.assign(maxReverseSamples, 0.0f);
     reversePreviewR_.assign(maxReverseSamples, 0.0f);
-    const size_t maxEchoSamples = std::max<size_t>(16, static_cast<size_t>(sampleRate * 2.0));
-    echoBufferL_.assign(maxEchoSamples, 0.0f);
-    echoBufferR_.assign(maxEchoSamples, 0.0f);
+    const size_t minEchoSamples = std::max<size_t>(16, static_cast<size_t>(sampleRate * 2.0) + 2);
+    size_t pow2EchoSamples = 16;
+    while (pow2EchoSamples < minEchoSamples)
+        pow2EchoSamples <<= 1;
+    echoMask_ = pow2EchoSamples - 1;
+    echoBufferL_.assign(pow2EchoSamples, 0.0f);
+    echoBufferR_.assign(pow2EchoSamples, 0.0f);
+    const double safeRate = std::max(1000.0, sampleRate);
+    echoHpAlpha_ = static_cast<float>(1.0 - std::exp(-6.283185307179586 * 260.0 / safeRate));
+    echoLpAlpha_ = static_cast<float>(1.0 - std::exp(-6.283185307179586 * std::min(8800.0, safeRate * 0.42) / safeRate));
     reset();
 }
 
@@ -216,6 +224,7 @@ void HatEngine::reset() noexcept {
         slot.releasing = false;
         slot.sustainedNoteOff = false;
     });
+    activeVoicesMask_ = 0;
     lastTriggeredVoice_ = 0;
     distL_.reset();
     distR_.reset();
@@ -264,6 +273,7 @@ void HatEngine::panic() noexcept {
         slot.releasing = false;
         slot.sustainedNoteOff = false;
     });
+    activeVoicesMask_ = 0;
     lastTriggeredVoice_ = 0;
     distL_.reset();
     distR_.reset();
@@ -312,9 +322,7 @@ void HatEngine::setSustain(bool down, const EngineSettings& settings) noexcept {
 }
 
 int HatEngine::activeVoiceCount() const noexcept {
-    return static_cast<int>(std::ranges::count_if(voices_, [](const VoiceSlot& slot) {
-        return slot.synth.isPlaying();
-    }));
+    return std::popcount(activeVoicesMask_);
 }
 
 void HatEngine::lockCurrentHat(const EngineSettings& settings) {
@@ -417,6 +425,10 @@ void HatEngine::triggerHat(
     }
 
     slot.synth.triggerMidi(settings.synth, velocity, midiNoteNumber, midiChannel);
+    if (slot.synth.isPlaying())
+        activeVoicesMask_ |= (uint32_t{ 1 } << static_cast<uint32_t>(lastTriggeredVoice_));
+    else
+        activeVoicesMask_ &= ~(uint32_t{ 1 } << static_cast<uint32_t>(lastTriggeredVoice_));
     slot.triggerOrder = triggerSerial_;
     slot.midiNote = std::clamp(midiNoteNumber, 0, 127);
     slot.midiChannel = std::clamp(midiChannel, 1, 16);
@@ -471,7 +483,28 @@ void HatEngine::process(
         activeSynthSettings.noiseLPF = std::clamp(settings.synth.noiseLPF * ccBrightness_, 800.0f, 20000.0f);
     }
 
-    for (int sample = 0; sample < numSamples; ++sample) {
+    const bool distActive = settings.effects.distMix > 0.001f;
+    const float distDry = 1.0f - settings.effects.distMix;
+    const float distWet = settings.effects.distMix;
+    const float echoMix = std::clamp(settings.effects.echoMix, 0.0f, 1.0f);
+    const bool echoActive = !echoBufferL_.empty() && echoMix > 0.001f;
+    size_t echoDelaySamples = 1;
+    if (echoActive) {
+        const bool validBpm = std::isfinite(transport.bpm) && transport.bpm > 0.0;
+        const double safeBpm = std::clamp(validBpm ? transport.bpm : 138.0, 40.0, 260.0);
+        const double safeRate = std::max(1000.0, sampleRate_);
+        echoDelaySamples = std::clamp<size_t>(
+            static_cast<size_t>(0.375 * 60.0 / safeBpm * safeRate), 1, echoBufferL_.size() - 1);
+    }
+    const bool widthActive = settings.effects.stereoWidth != 1.0f;
+    const float halfWidth = 0.5f * settings.effects.stereoWidth;
+    const bool hasLayerOutputs = layerOutputs != nullptr
+        && (layerOutputs->airLeft != nullptr || layerOutputs->airRight != nullptr
+            || layerOutputs->chickLeft != nullptr || layerOutputs->chickRight != nullptr
+            || layerOutputs->reverbLeft != nullptr || layerOutputs->reverbRight != nullptr);
+
+    int sample = 0;
+    while (sample < numSamples) {
         while (ccIdx < static_cast<int>(controlChanges.size()) && controlChanges[ccIdx].sampleOffset <= sample) {
             const auto& cc = controlChanges[ccIdx++];
             if (cc.controller == 7 && settings.useLegacyCcVolume) {
@@ -498,16 +531,17 @@ void HatEngine::process(
             if (trig.noteOff) {
                 const int targetNote = std::clamp(trig.noteNumber, 0, 127);
                 const int targetChannel = std::clamp(trig.midiChannel, 1, 16);
-                std::ranges::for_each(voices_, [&](VoiceSlot& slot) {
-                    if (!slot.synth.isPlaying() || !slot.fullAdsr || slot.releasing) return;
-                    if (slot.midiNote != targetNote || slot.midiChannel != targetChannel) return;
+                for (uint32_t mask = activeVoicesMask_; mask != 0; mask &= (mask - 1)) {
+                    auto& slot = voices_[static_cast<size_t>(std::countr_zero(mask))];
+                    if (!slot.synth.isPlaying() || !slot.fullAdsr || slot.releasing) continue;
+                    if (slot.midiNote != targetNote || slot.midiChannel != targetChannel) continue;
                     if (sustainDown_) {
                         slot.sustainedNoteOff = true;
-                        return;
+                        continue;
                     }
                     slot.releasing = true;
                     slot.synth.noteOff(targetNote, targetChannel, settings.synth);
-                });
+                }
                 if (rollFullAdsrActive_ && targetNote == rollNoteNumber_
                     && targetChannel == rollMidiChannel_)
                     rollActive_ = false;
@@ -537,129 +571,149 @@ void HatEngine::process(
             nextRollPpq_ += rollStepPpq;
         }
 
-        // A gain change ramps over 5 ms per unit of gain. Silence and the first sample after a reset apply at once.
-        const float targetGain = outputGain * ccVolume_;
-        masterGain_ = masterGain_ < 0.0f || targetGain == 0.0f ? targetGain
-                                                               : std::clamp(targetGain, masterGain_ - gainStep, masterGain_ + gainStep);
-        const float masterGain = masterGain_;
+        // Compute longest event-free sub-span (up to 64 samples) so each active voice stays hot in L1 cache.
+        int spanLen = std::min(64, numSamples - sample);
+        if (ccIdx < static_cast<int>(controlChanges.size())) {
+            spanLen = std::min(spanLen, std::max(1, controlChanges[ccIdx].sampleOffset - sample));
+        }
+        if (triggerIdx < static_cast<int>(midiTriggers.size())) {
+            spanLen = std::min(spanLen, std::max(1, midiTriggers[triggerIdx].sampleOffset - sample));
+        }
+        if (rollActive_ && transport.isPlaying && ppqPerSample > 0.0) {
+            const double deltaPpq = nextRollPpq_ - (ppq + halfSamplePpq);
+            if (deltaPpq <= 0.0) {
+                spanLen = 1;
+            } else {
+                const int stepsUntilRoll = static_cast<int>(std::ceil(deltaPpq / ppqPerSample));
+                spanLen = std::min(spanLen, std::max(1, stepsUntilRoll));
+            }
+        }
 
-        float sL = 0.0f;
-        float sR = 0.0f;
-        float airL = 0.0f;
-        float airR = 0.0f;
-        float chickL = 0.0f;
-        float chickR = 0.0f;
-        float revL = 0.0f;
-        float revR = 0.0f;
-        bool anyPlaying = false;
+        std::array<float, 64> spanL{};
+        std::array<float, 64> spanR{};
+        std::array<float, 64> spanAirL{}, spanAirR{}, spanChickL{}, spanChickR{}, spanRevL{}, spanRevR{};
+
         float freshestProgress = 1.0f;
+        bool anyPlayingOnLast = false;
 
-        std::ranges::for_each(voices_, [&](VoiceSlot& slot) {
-            if (!slot.synth.isPlaying()) return;
-            anyPlaying = true;
-            const auto layers = slot.synth.processSampleLayers(activeSynthSettings);
-            sL += layers.output.left;
-            sR += layers.output.right;
-            if (layerOutputs != nullptr) {
-                airL += layers.air.left;
-                airR += layers.air.right;
-                chickL += layers.chick.left;
-                chickR += layers.chick.right;
-                revL += layers.reverb.left;
-                revR += layers.reverb.right;
+        for (uint32_t mask = activeVoicesMask_; mask != 0; mask &= (mask - 1)) {
+            const uint32_t voiceBit = static_cast<uint32_t>(std::countr_zero(mask));
+            auto& slot = voices_[static_cast<size_t>(voiceBit)];
+            slot.synth.prepareBlock(activeSynthSettings);
+            for (int k = 0; k < spanLen; ++k) {
+                if (!slot.synth.isPlaying()) break;
+                if (k == spanLen - 1) anyPlayingOnLast = true;
+                const auto layers = slot.synth.processSampleLayers(activeSynthSettings, true);
+                spanL[static_cast<size_t>(k)] += layers.output.left;
+                spanR[static_cast<size_t>(k)] += layers.output.right;
+                if (hasLayerOutputs) {
+                    spanAirL[static_cast<size_t>(k)] += layers.air.left;
+                    spanAirR[static_cast<size_t>(k)] += layers.air.right;
+                    spanChickL[static_cast<size_t>(k)] += layers.chick.left;
+                    spanChickR[static_cast<size_t>(k)] += layers.chick.right;
+                    spanRevL[static_cast<size_t>(k)] += layers.reverb.left;
+                    spanRevR[static_cast<size_t>(k)] += layers.reverb.right;
+                }
             }
             if (!slot.synth.isPlaying()) {
+                activeVoicesMask_ &= ~(uint32_t{ 1 } << voiceBit);
                 slot.releasing = false;
                 slot.sustainedNoteOff = false;
-                return;
+                continue;
             }
             freshestProgress = std::min(freshestProgress, slot.synth.getEnvelopeProgress());
-        });
+        }
 
         currentHatProgress_ = 1.0f;
-        if (anyPlaying) {
+        if (anyPlayingOnLast) {
             currentHatProgress_ = freshestProgress;
             const auto& latest = voices_[lastTriggeredVoice_].synth;
             if (latest.isPlaying())
                 currentHatProgress_ = latest.getEnvelopeProgress();
         }
 
-        if (layerOutputs != nullptr) {
-            if (layerOutputs->airLeft != nullptr) layerOutputs->airLeft[sample] = airL * masterGain;
-            if (layerOutputs->airRight != nullptr) layerOutputs->airRight[sample] = airR * masterGain;
-            if (layerOutputs->chickLeft != nullptr) layerOutputs->chickLeft[sample] = chickL * masterGain;
-            if (layerOutputs->chickRight != nullptr) layerOutputs->chickRight[sample] = chickR * masterGain;
-            if (layerOutputs->reverbLeft != nullptr) layerOutputs->reverbLeft[sample] = revL * masterGain;
-            if (layerOutputs->reverbRight != nullptr) layerOutputs->reverbRight[sample] = revR * masterGain;
-        }
+        const float targetGain = outputGain * ccVolume_;
+        for (int k = 0; k < spanLen; ++k) {
+            const int outIdx = sample + k;
+            masterGain_ = masterGain_ < 0.0f || targetGain == 0.0f
+                ? targetGain
+                : std::clamp(targetGain, masterGain_ - gainStep, masterGain_ + gainStep);
+            const float masterGain = masterGain_;
 
-        if (reversePlayHead_ >= 0 && reversePlayHead_ < reverseDuration_) {
-            // End the reversed hit on the beat and ramp over its length.
-            const int position = reversePlayHead_ - (reverseDuration_ - reverseSourceSamplesAvailable_);
-            if (position >= 0) {
-                const int sourceIndex = reverseSourceSamplesAvailable_ - 1 - position;
-                const float ramp = static_cast<float>(position) / static_cast<float>(reverseSourceSamplesAvailable_);
-                sL += reversePreviewL_[sourceIndex] * ramp * reverseMix_;
-                sR += reversePreviewR_[sourceIndex] * ramp * reverseMix_;
+            if (hasLayerOutputs) {
+                const auto uk = static_cast<size_t>(k);
+                if (layerOutputs->airLeft != nullptr) layerOutputs->airLeft[outIdx] = spanAirL[uk] * masterGain;
+                if (layerOutputs->airRight != nullptr) layerOutputs->airRight[outIdx] = spanAirR[uk] * masterGain;
+                if (layerOutputs->chickLeft != nullptr) layerOutputs->chickLeft[outIdx] = spanChickL[uk] * masterGain;
+                if (layerOutputs->chickRight != nullptr) layerOutputs->chickRight[outIdx] = spanChickR[uk] * masterGain;
+                if (layerOutputs->reverbLeft != nullptr) layerOutputs->reverbLeft[outIdx] = spanRevL[uk] * masterGain;
+                if (layerOutputs->reverbRight != nullptr) layerOutputs->reverbRight[outIdx] = spanRevR[uk] * masterGain;
             }
-            ++reverseCallbackWorkUnits_;
-            reversePlayHead_++;
-        } else {
-            reversePlayHead_ = -1;
-            isReversing_ = false;
+
+            float sL = spanL[static_cast<size_t>(k)];
+            float sR = spanR[static_cast<size_t>(k)];
+
+            if (reversePlayHead_ >= 0 && reversePlayHead_ < reverseDuration_) {
+                const int position = reversePlayHead_ - (reverseDuration_ - reverseSourceSamplesAvailable_);
+                if (position >= 0) {
+                    const int sourceIndex = reverseSourceSamplesAvailable_ - 1 - position;
+                    const float ramp = static_cast<float>(position) / static_cast<float>(reverseSourceSamplesAvailable_);
+                    sL += reversePreviewL_[sourceIndex] * ramp * reverseMix_;
+                    sR += reversePreviewR_[sourceIndex] * ramp * reverseMix_;
+                }
+                ++reverseCallbackWorkUnits_;
+                reversePlayHead_++;
+            } else {
+                reversePlayHead_ = -1;
+                isReversing_ = false;
+            }
+
+            if (distActive) {
+                const float wetDistL = distL_.processSample(sL, settings.effects.distType, settings.effects.distDrive, settings.effects.distTone, sampleRate_);
+                const float wetDistR = distR_.processSample(sR, settings.effects.distType, settings.effects.distDrive, settings.effects.distTone, sampleRate_);
+                sL = sL * distDry + wetDistL * distWet;
+                sR = sR * distDry + wetDistR * distWet;
+            }
+
+            if (echoActive) {
+                const size_t readIdx = (echoWriteIndex_ - echoDelaySamples) & echoMask_;
+                const float delayedL = echoBufferL_[readIdx];
+                const float delayedR = echoBufferR_[readIdx];
+                echoHpL_ += echoHpAlpha_ * (delayedL - echoHpL_);
+                echoHpR_ += echoHpAlpha_ * (delayedR - echoHpR_);
+                echoLpL_ += echoLpAlpha_ * ((delayedL - echoHpL_) - echoLpL_);
+                echoLpR_ += echoLpAlpha_ * ((delayedR - echoHpR_) - echoLpR_);
+                echoBufferL_[echoWriteIndex_] = echoAdaaL_.process(sL + echoLpR_ * 0.38f);
+                echoBufferR_[echoWriteIndex_] = echoAdaaR_.process(sR + echoLpL_ * 0.38f);
+                echoWriteIndex_ = (echoWriteIndex_ + 1) & echoMask_;
+                const float wetScale = echoMix * 0.68f;
+                sL += echoLpL_ * wetScale;
+                sR += echoLpR_ * wetScale;
+            }
+
+            if (widthActive) {
+                const float mid = (sL + sR) * 0.5f;
+                const float side = (sL - sR) * halfWidth;
+                sL = mid + side;
+                sR = mid - side;
+            }
+
+            eq_.process(sL, sR, settings.effects.eq);
+            compressor_.process(sL, sR, settings.effects.compressor);
+            limiter_.process(sL, sR, settings.effects.limiter);
+
+            sL *= masterGain;
+            sR *= masterGain;
+
+            channels[0][outIdx] = sL;
+            channels[1][outIdx] = sR;
+
+            const float framePeak = std::max(std::abs(sL), std::abs(sR));
+            blockPeak = std::max(blockPeak, framePeak);
         }
 
-        if (settings.effects.distMix > 0.001f) {
-            const float wetDistL = distL_.processSample(sL, settings.effects.distType, settings.effects.distDrive, settings.effects.distTone, sampleRate_);
-            const float wetDistR = distR_.processSample(sR, settings.effects.distType, settings.effects.distDrive, settings.effects.distTone, sampleRate_);
-            sL = sL * (1.0f - settings.effects.distMix) + wetDistL * settings.effects.distMix;
-            sR = sR * (1.0f - settings.effects.distMix) + wetDistR * settings.effects.distMix;
-        }
-
-        const float echoMix = std::clamp(settings.effects.echoMix, 0.0f, 1.0f);
-        if (!echoBufferL_.empty() && echoMix > 0.001f) {
-            const size_t bufSize = echoBufferL_.size();
-            const bool validBpm = std::isfinite(transport.bpm) && transport.bpm > 0.0;
-            const double safeBpm = std::clamp(validBpm ? transport.bpm : 138.0, 40.0, 260.0);
-            const double safeRate = std::max(1000.0, sampleRate_);
-            const size_t delaySamples = std::clamp<size_t>(static_cast<size_t>(0.375 * 60.0 / safeBpm * safeRate), 1, bufSize - 1);
-            const size_t readIdx = (echoWriteIndex_ + bufSize - delaySamples) % bufSize;
-            const float delayedL = echoBufferL_[readIdx];
-            const float delayedR = echoBufferR_[readIdx];
-            const float hpAlpha = static_cast<float>(1.0 - std::exp(-6.283185307179586 * 260.0 / safeRate));
-            const float lpAlpha = static_cast<float>(1.0 - std::exp(-6.283185307179586 * std::min(8800.0, safeRate * 0.42) / safeRate));
-            echoHpL_ += hpAlpha * (delayedL - echoHpL_);
-            echoHpR_ += hpAlpha * (delayedR - echoHpR_);
-            echoLpL_ += lpAlpha * ((delayedL - echoHpL_) - echoLpL_);
-            echoLpR_ += lpAlpha * ((delayedR - echoHpR_) - echoLpR_);
-            echoBufferL_[echoWriteIndex_] = echoAdaaL_.process(sL + echoLpR_ * 0.38f);
-            echoBufferR_[echoWriteIndex_] = echoAdaaR_.process(sR + echoLpL_ * 0.38f);
-            echoWriteIndex_ = (echoWriteIndex_ + 1) % bufSize;
-            sL += echoLpL_ * echoMix * 0.68f;
-            sR += echoLpR_ * echoMix * 0.68f;
-        }
-
-        if (settings.effects.stereoWidth != 1.0f) {
-            const float mid = (sL + sR) * 0.5f;
-            const float side = (sL - sR) * 0.5f * settings.effects.stereoWidth;
-            sL = mid + side;
-            sR = mid - side;
-        }
-
-        eq_.process(sL, sR, settings.effects.eq);
-        compressor_.process(sL, sR, settings.effects.compressor);
-        limiter_.process(sL, sR, settings.effects.limiter);
-
-        sL *= masterGain;
-        sR *= masterGain;
-
-        channels[0][sample] = sL;
-        channels[1][sample] = sR;
-
-        const float framePeak = std::max(std::abs(sL), std::abs(sR));
-        blockPeak = std::max(blockPeak, framePeak);
-
-        ppq += ppqPerSample;
+        sample += spanLen;
+        ppq += ppqPerSample * static_cast<double>(spanLen);
     }
 
     fallbackPpq_ = ppq;

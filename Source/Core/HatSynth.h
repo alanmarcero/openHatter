@@ -24,7 +24,11 @@ enum class NoiseType {
     SupersawSizzle = 6,
     CombWash = 7,
     PulseStack = 8,
-    DigitalMetal = 9
+    DigitalMetal = 9,
+    CrashSplash = 10,
+    RideBell = 11,
+    Tambourine = 12,
+    CabasaShaker = 13
 };
 
 enum class ChickType {
@@ -66,6 +70,7 @@ struct HatSynthSettings {
     float hissColor = 0.0f;       // -1 (warm bronze tilt) .. +1 (airy crystal sheen)
     float hissDensity = 0.35f;    // 0..1 metallic cluster/detune/comb density
     float hissDrive = 0.25f;      // 0..1 pre-envelope analog warmth & saturation
+    float shakerGrain = 0.0f;     // 0..1 stereo bead/jingle granular modulation
 
     // Spun Bronze Cymbal Body & Low-Mid Shell Punch
     float bodyLevel = 0.55f;      // 0..1 modal bronze shell + warm chest mix
@@ -148,13 +153,15 @@ struct AllpassDiffuser {
     }
 
     [[nodiscard]] float process(float in) noexcept {
-        if (buffer.empty()) {
+        const size_t len = buffer.size();
+        if (len == 0) {
             return in;
         }
         const float delayed = buffer[writeIndex];
         const float out = -feedback * in + delayed;
         buffer[writeIndex] = in + feedback * delayed;
-        writeIndex = (writeIndex + 1) % buffer.size();
+        const size_t next = writeIndex + 1;
+        writeIndex = (next == len) ? 0 : next;
         return out;
     }
 };
@@ -173,17 +180,37 @@ private:
     std::array<AllpassDiffuser, 2> inputDiffusersL_;
     std::array<AllpassDiffuser, 2> inputDiffusersR_;
 
-    std::array<std::vector<float>, 4> delayLines_;
+    std::vector<float> delayStorage_;
+    std::array<size_t, 4> lineOffsets_{};
+    std::array<size_t, 4> lineMasks_{};
     std::array<size_t, 4> writeIndices_{};
+    int maxRingMask_ = 0;
     std::array<float, 4> baseDelaySamples_{};
+    std::array<float, 4> nominalSamples_{};
+    std::array<float, 4> loopGains_{};
     std::array<float, 4> hfStates_{};
     std::array<float, 4> lfStates_{};
     std::array<float, 4> lfoPhases_{{ 0.0f, 0.25f, 0.50f, 0.75f }};
+    std::array<float, 4> lfoSteps_{};
+
+    float hpfAlpha_ = 0.03f;
+    float lfAlpha_ = 0.02f;
+    float releaseSamples_ = 720.0f;
+    float cachedSize_ = -1.0f;
+    float cachedDecayMs_ = -1.0f;
+    float cachedDamp_ = -1.0f;
+    double cachedRate_ = -1.0;
+    float modDepthSamples_ = 0.0f;
+    float hfAlpha_ = 0.2f;
+    float hfDrop_ = 0.3f;
 
     float hpfStateL_ = 0.0f;
     float hpfStateR_ = 0.0f;
     int sampleCounter_ = 0;
     float gateEnvelope_ = 1.0f;
+    int silentTankCount_ = 0;
+    bool tankSilent_ = true;
+    bool bufferDirty_ = false;
 };
 
 // Studio-Grade Tunable Open Hi-Hat Synthesizer
@@ -194,8 +221,9 @@ public:
     void trigger(const HatSynthSettings& settings, float velocity = 1.0f) noexcept;
     void triggerMidi(const HatSynthSettings& settings, float velocity, int midiNoteNumber, int midiChannel = 1) noexcept;
     void noteOff(int midiNoteNumber, int midiChannel, const HatSynthSettings& settings) noexcept;
+    void prepareBlock(const HatSynthSettings& settings) noexcept { updateFilterCaches(settings); }
     [[nodiscard]] StereoFrame processSample(const HatSynthSettings& settings) noexcept;
-    [[nodiscard]] HatSynthLayers processSampleLayers(const HatSynthSettings& settings) noexcept;
+    [[nodiscard]] HatSynthLayers processSampleLayers(const HatSynthSettings& settings, bool cachesReady = false) noexcept;
     void choke() noexcept;
     [[nodiscard]] bool isPlaying() const noexcept { return isPlaying_; }
     [[nodiscard]] float getEnvelopeProgress() const noexcept;
@@ -222,6 +250,8 @@ public:
         burstPrng_ = source.burstPrng_;
         channels_[0].prng = source.channels_[0].prng;
         channels_[1].prng = source.channels_[1].prng;
+        channels_[0].grainPrng = source.channels_[0].grainPrng;
+        channels_[1].grainPrng = source.channels_[1].grainPrng;
     }
     void seedVoice(uint64_t voiceIndex) noexcept;
 
@@ -231,12 +261,19 @@ private:
 
     struct ChannelState {
         uint64_t prng = 0x853C49E6748FEA9BULL;
+        uint64_t grainPrng = 0x5851F42D4C957F2DULL;
         SvfState hpf1{};
         SvfState hpf2{};
         SvfState lpf1{};
         SvfState lpf2{};
         std::array<SvfState, kShellModeCount> bodyModes{};
         std::array<SvfState, kBronzeModeCount> bronzeModes{};
+        std::array<float, 16> bronzeIc1{};
+        std::array<float, 16> bronzeIc2{};
+        bool bronzeSettled = true;
+        std::array<float, 4> bodyIc1{};
+        std::array<float, 4> bodyIc2{};
+        bool bodySettled = true;
         Oversampler4x metalOversampler{};
         AdaaTanh sizzleAdaa{};
         AdaaTanh combAdaa{};
@@ -252,15 +289,26 @@ private:
         int lofiCounter = 0;
         std::array<float, 6> metalPhases{};
         std::array<float, 8> sizzlePhases{};
-        std::vector<float> combDelay;
+        std::vector<float> combDelay{};
         size_t combWrite = 0;
         float combFilter = 0.0f;
+        bool combDirty = false;
         std::array<AllpassDiffuser, 2> diffusers{};
         SvfState modelBp{};
         SvfState modelHp{};
         float shade = 1.0f;
         float shadeLp = 0.0f;
         float ringEnv = 1.0f;
+        float splashFast = 1.0f;
+        float splashSlow = 1.0f;
+        float bellAttack = 1.0f;
+        float rattleRise = 1.0f;
+        float rattleClash = 0.0f;
+        float beadRise = 1.0f;
+        float beadClick = 0.0f;
+        float grainPhaseA = 0.0f;
+        float grainPhaseB = 1.0f;
+        float grainEnv = 0.0f;
         float stickHp = 0.0f;
         float stickLp = 0.0f;
         float dcX = 0.0f;
@@ -301,9 +349,12 @@ private:
 
     // Stick micro-bounce articulation
     int preChickCount_ = 1;
+    int maxBurstSampleOffset_ = 0;
     std::array<int, 5> burstStartSamples_{};
     std::array<float, 5> burstAmplitudes_{};
     std::array<float, 5> burstPans_{};
+    std::array<float, 5> burstGainL_{};
+    std::array<float, 5> burstGainR_{};
     int mainHitSample_ = 0;
 
     // Filter caches for air cutoffs, bronze cymbal modes, and shell resonators
@@ -313,6 +364,14 @@ private:
     float lastBodyDecayMs_ = -1.0f;
     float lastDecayScale_ = -1.0f;
     float lastTrackedPitch_ = -1.0f;
+    float lastKeyTracking_ = -1.0f;
+    float lastPitchBendSemis_ = -1000.0f;
+    float cachedTrackedPitch_ = 1.0f;
+    float lastVelCurve_ = -1.0f;
+    float cachedHitVelocity_ = 1.0f;
+    float lastHissDrive_ = -1.0f;
+    float cachedDriveGain_ = 1.0f;
+    float cachedDriveNorm_ = 1.0f;
     int lastModelType_ = -1;
     float lastModelColor_ = -10.0f;
     float lastModelDensity_ = -10.0f;
@@ -327,15 +386,66 @@ private:
     SvfCoeffs modelHpCoeffs_{};
     std::array<std::array<SvfCoeffs, kShellModeCount>, 2> bodyModeCoeffs_{};
     std::array<std::array<SvfCoeffs, kBronzeModeCount>, 2> bronzeModeCoeffs_{};
+    std::array<std::array<float, 16>, 2> bronzeA1_{}, bronzeA2_{}, bronzeA3_{}, bronzeScale_{};
+    std::array<std::array<float, 4>, 2> bodyA1_{}, bodyA2_{}, bodyA3_{}, bodyScale_{};
+    std::array<std::array<float, 2>, 4> airIc1_{};
+    std::array<std::array<float, 2>, 4> airIc2_{};
+    std::array<float, 2> sizzleSplitIc1_{};
+    std::array<float, 2> sizzleSplitIc2_{};
+    std::array<float, 2> sizzlePostIc1_{};
+    std::array<float, 2> sizzlePostIc2_{};
+    float shadeDecayMul_ = 0.9999f;
+    float grainEnvMul_ = 0.995f;
+    float splashSlowMul_ = 0.9999f;
+    float lastShadeNoiseDecayMs_ = -1.0f;
+    float lastShakerGrain_ = -1.0f;
+    float lastEnvNoiseAttackMs_ = -1.0f;
+    float lastEnvNoiseHoldMs_ = -1.0f;
+    float lastEnvNoiseDecayMs_ = -1.0f;
+    float lastEnvBodyDecayMs_ = -1.0f;
+    float lastEnvDecayScale_ = -1.0f;
+    float noiseAttackSamples_ = 0.0f;
+    float invNoiseAttackSamples_ = 1.0f;
+    float noiseHoldEndSamples_ = 0.0f;
+    float invNoiseDecaySamples_ = 1.0f;
+    float invNoiseExpTau_ = 1.0f;
+    float bodyHoldEndSamples_ = 0.0f;
+    float invBodyDecaySamples_ = 1.0f;
+    float invBodyExpTau_ = 1.0f;
+    int lastAmpDryDuration_ = -1;
+    float lastAmpAttackMs_ = -1.0f;
+    float lastAmpDecayMs_ = -1.0f;
+    float lastAmpSustain_ = -1.0f;
+    float lastAmpReleaseMs_ = -1.0f;
+    float ampSafeAttack_ = 1.0f;
+    float ampInvAttack_ = 1.0f;
+    float ampDecayEnd_ = 1.0f;
+    float ampInvDecay_ = 1.0f;
+    float ampSustain_ = 0.7f;
+    float ampReleaseStart_ = 1.0f;
+    float ampInvRelease_ = 1.0f;
     float stickHpAlpha_ = 0.3f;
     float stickLpAlpha_ = 0.6f;
+    float tiltCoeff_ = 0.25f;
+    float bodySubAlpha_ = 0.04f;
+    float bodyWarmAlpha_ = 0.35f;
+    float ringEnv28Mul_ = 0.999f;
+    float ringEnv20Mul_ = 0.999f;
+    float splashFastMul_ = 0.999f;
+    float bellAttackMul_ = 0.98f;
+    float rattleRiseMul_ = 0.995f;
+    float rattleClashMul_ = 0.987f;
+    float beadRiseMul_ = 0.998f;
+    float beadClickMul_ = 0.95f;
+    float attackEnvMul_ = 0.988f;
+    size_t combMask_ = 0;
 
     // Bronze shell strike thump phase and uncorrelated PRNG seeds
     float chestPhase_ = 0.0f;
     uint64_t burstPrng_ = 0x9E3779B97F4A7C15ULL;
     std::array<ChannelState, 2> channels_{
-        ChannelState{ .prng = 0x853C49E6748FEA9BULL },
-        ChannelState{ .prng = 0xDA3E39CB94B95BDBULL }
+        ChannelState{ .prng = 0x853C49E6748FEA9BULL, .grainPrng = 0x5851F42D4C957F2DULL },
+        ChannelState{ .prng = 0xDA3E39CB94B95BDBULL, .grainPrng = 0x14057B7EF767814FULL }
     };
 
     // Gated Shimmer Reverb

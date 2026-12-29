@@ -23,6 +23,44 @@ void DistortionShaper::reset() noexcept {
     exciterHpState_ = 0.0f;
     wetDelay_.fill(0.0f);
     wetWrite_ = 0;
+    silentSamples_ = 64;
+}
+
+void DistortionShaper::updateCoeffs(float drive, float tone, double baseRate) noexcept {
+    cachedDrive_ = drive;
+    cachedTone_ = tone;
+    cachedRate_ = baseRate;
+
+    const double osRate = baseRate * 4.0;
+    preGain_ = std::exp2(drive * 4.0f);
+    shelfBoost_ = 1.0f + 0.85f * drive;
+    invShelfBoost_ = 1.0f / shelfBoost_;
+
+    const float pivotHz = std::min(3200.0f, static_cast<float>(baseRate * 0.42));
+    const float preCoeff = std::tan(pi() * pivotHz / static_cast<float>(baseRate));
+    preG_ = preCoeff / (1.0f + preCoeff);
+    const float deCoeff = preCoeff * invShelfBoost_;
+    deG_ = deCoeff / (1.0f + deCoeff);
+
+    hpAlpha_ = static_cast<float>(1.0 - std::exp(-2.0 * pi() * 3200.0 / osRate));
+    const float driveExcess = preGain_ - 1.0f;
+    trim_ = 1.0f / std::sqrt(1.0f + 0.08f * driveExcess * driveExcess);
+
+    tapeBias_ = 0.10f * drive;
+    tapeBiasTanh_ = detail::fastTanhF(1.25f * tapeBias_);
+
+    if (std::abs(tone) > 0.001f) {
+        const float cutoff = std::min(1450.0f * std::exp2(tone * 2.8f), static_cast<float>(baseRate * 0.45));
+        toneAlpha_ = static_cast<float>(1.0 - std::exp(-2.0 * pi() * cutoff / baseRate));
+        tiltScale_ = tone < 0.0f ? (1.0f + tone) : (1.0f + 2.2f * tone);
+    } else {
+        toneAlpha_ = 0.0f;
+        tiltScale_ = 1.0f;
+    }
+
+    const float lag = std::min(30.0f, static_cast<float>(4.1 * std::max(0.0, baseRate / 48000.0 - 1.0)));
+    lagWhole_ = static_cast<size_t>(lag);
+    lagFrac_ = lag - static_cast<float>(lagWhole_);
 }
 
 float DistortionShaper::processSample(float input, DistortionType type, float drive,
@@ -33,81 +71,84 @@ float DistortionShaper::processSample(float input, DistortionType type, float dr
     if (drive < 0.001f && std::abs(tone) < 0.001f)
         return input;
 
+    if (std::abs(input) <= 1.0e-12f) {
+        if (silentSamples_ >= 64) {
+            return 0.0f;
+        }
+        if (std::abs(preEmphasisState_) + std::abs(deEmphasisState_)
+            + std::abs(toneFilterState_) + std::abs(exciterHpState_) < 1.0e-9f) {
+            ++silentSamples_;
+            if (silentSamples_ >= 64) {
+                reset();
+                return 0.0f;
+            }
+        }
+    } else {
+        silentSamples_ = 0;
+    }
+
     const double baseRate = std::max(1000.0, sampleRate);
-    const double osRate = baseRate * 4.0;
-    const float preGain = std::exp2(drive * 4.0f);
+    if (drive != cachedDrive_ || tone != cachedTone_ || baseRate != cachedRate_)
+        updateCoeffs(drive, tone, baseRate);
 
     // Reciprocal TPT high-shelf pair boosts upper sheen into the waveshaper and cuts HF hash after.
-    const float shelfBoost = 1.0f + 0.85f * drive;
-    const float pivotHz = std::min(3200.0f, static_cast<float>(baseRate * 0.42));
-    const float preCoeff = std::tan(pi() * pivotHz / static_cast<float>(baseRate));
-    const float preStep = preCoeff * (input - preEmphasisState_) / (1.0f + preCoeff);
+    const float preStep = preG_ * (input - preEmphasisState_);
     const float preLp = preStep + preEmphasisState_;
     preEmphasisState_ = preLp + preStep;
-    const float preEmphasized = preLp + shelfBoost * (input - preLp);
+    const float preEmphasized = preLp + shelfBoost_ * (input - preLp);
 
-    const float hpAlpha = static_cast<float>(1.0 - std::exp(-2.0 * pi() * 3200.0 / osRate));
     auto osSamples = oversampler_.upsample(preEmphasized);
-    std::ranges::for_each(osSamples, [&](float& sample) {
-        const float driven = std::clamp(sample * preGain, -12.0f, 12.0f);
+    const float foldScale = 0.18f + 0.28f * drive;
+    const float foldHighScale = 0.65f + 1.15f * drive;
+    for (float& sample : osSamples) {
+        const float driven = std::clamp(sample * preGain_, -12.0f, 12.0f);
         switch (type) {
-            case DistortionType::Tape: {
-                // Remove resting bias offset so asymmetric saturation prints no DC step.
-                const float bias = 0.10f * drive;
-                sample = std::tanh(1.25f * (driven + bias)) - std::tanh(1.25f * bias);
+            case DistortionType::Tape:
+                sample = detail::fastTanhF(1.25f * (driven + tapeBias_)) - tapeBiasTanh_;
                 break;
-            }
             case DistortionType::Tube: {
-                const float evenHarmonics = 0.12f * driven * driven / (1.0f + driven * driven);
-                sample = std::tanh(1.1f * driven) + evenHarmonics;
+                const float d2 = driven * driven;
+                sample = detail::fastTanhF(1.1f * driven) + (0.12f * d2 / (1.0f + d2));
                 break;
             }
             case DistortionType::HardClip:
                 sample = std::clamp(driven, -0.92f, 0.92f);
                 break;
             case DistortionType::Wavefold: {
-                exciterHpState_ += hpAlpha * (driven - exciterHpState_);
+                exciterHpState_ += hpAlpha_ * (driven - exciterHpState_);
                 const float highBand = driven - exciterHpState_;
-                const float foldPhase = 0.85f * pi() * std::tanh(driven * (0.18f + 0.28f * drive));
-                const float folded = std::sin(foldPhase);
-                sample = 0.68f * folded + 0.32f * std::tanh(highBand * (0.65f + 1.15f * drive));
+                const float foldPhase = 0.85f * pi() * detail::fastTanhF(driven * foldScale);
+                sample = 0.68f * std::sin(foldPhase) + 0.32f * detail::fastTanhF(highBand * foldHighScale);
                 break;
             }
         }
-    });
+    }
 
-    const float decimated = oversampler_.downsample(osSamples);
-    const float driveExcess = preGain - 1.0f;
-    const float trim = 1.0f / std::sqrt(1.0f + 0.08f * driveExcess * driveExcess);
-    const float trimmed = decimated * trim;
+    const float trimmed = oversampler_.downsample(osSamples) * trim_;
 
-    const float deCoeff = preCoeff / shelfBoost;
-    const float deStep = deCoeff * (trimmed - deEmphasisState_) / (1.0f + deCoeff);
+    const float deStep = deG_ * (trimmed - deEmphasisState_);
     const float deLp = deStep + deEmphasisState_;
     deEmphasisState_ = deLp + deStep;
-    float output = deLp + (trimmed - deLp) / shelfBoost;
+    float output = deLp + (trimmed - deLp) * invShelfBoost_;
 
-    if (std::abs(tone) > 0.001f) {
-        const float cutoff = std::min(1450.0f * std::exp2(tone * 2.8f), static_cast<float>(baseRate * 0.45));
-        const float alpha = static_cast<float>(1.0 - std::exp(-2.0 * pi() * cutoff / baseRate));
-        toneFilterState_ += alpha * (output - toneFilterState_);
-        const float highBand = output - toneFilterState_;
-        const float tiltScale = tone < 0.0f ? (1.0f + tone) : (1.0f + 2.2f * tone);
-        output = toneFilterState_ + highBand * tiltScale;
+    if (toneAlpha_ > 0.0f) {
+        toneFilterState_ += toneAlpha_ * (output - toneFilterState_);
+        output = toneFilterState_ + (output - toneFilterState_) * tiltScale_;
     }
-    // Keep the oversampler's 48 kHz wet delay (4.1 samples) in seconds.
-    // Then the comb of the dry and wet mix does not move with the rate.
-    const float lag = std::min(30.0f, static_cast<float>(4.1 * std::max(0.0, baseRate / 48000.0 - 1.0)));
-    const auto whole = static_cast<size_t>(lag);
+
+    constexpr size_t kMask = 31u;
     wetDelay_[wetWrite_] = finiteOrZero(output);
-    const float newer = wetDelay_[(wetWrite_ + wetDelay_.size() - whole) % wetDelay_.size()];
-    const float older = wetDelay_[(wetWrite_ + wetDelay_.size() - whole - 1) % wetDelay_.size()];
-    wetWrite_ = (wetWrite_ + 1) % wetDelay_.size();
-    return newer + (lag - static_cast<float>(whole)) * (older - newer);
+    const float newer = wetDelay_[(wetWrite_ - lagWhole_) & kMask];
+    const float older = wetDelay_[(wetWrite_ - lagWhole_ - 1) & kMask];
+    wetWrite_ = (wetWrite_ + 1) & kMask;
+    return newer + lagFrac_ * (older - newer);
 }
 
 void StereoCompressor::prepare(double sampleRate) {
     sampleRate_ = std::max(1000.0, sampleRate);
+    cachedAttackMs_ = -1.0f;
+    cachedReleaseMs_ = -1.0f;
+    cachedMakeupDb_ = -100.0f;
     reset();
 }
 
@@ -116,14 +157,39 @@ void StereoCompressor::reset() noexcept { envelopeDb_ = -100.0f; }
 void StereoCompressor::process(float& left, float& right, const CompressorSettings& settings) noexcept {
     left = finiteOrZero(left);
     right = finiteOrZero(right);
+
+    if (settings.attackMs != cachedAttackMs_) {
+        cachedAttackMs_ = settings.attackMs;
+        const float attack = std::max(0.1f, cachedAttackMs_) * 0.001f;
+        attackCoeff_ = std::exp(-1.0f / (attack * static_cast<float>(sampleRate_)));
+    }
+    if (settings.releaseMs != cachedReleaseMs_) {
+        cachedReleaseMs_ = settings.releaseMs;
+        const float release = std::max(1.0f, cachedReleaseMs_) * 0.001f;
+        releaseCoeff_ = std::exp(-1.0f / (release * static_cast<float>(sampleRate_)));
+    }
+    const float makeup = std::clamp(settings.makeupDb, 0.0f, 24.0f);
+    if (makeup != cachedMakeupDb_) {
+        cachedMakeupDb_ = makeup;
+        makeupLin_ = dbToLin(makeup);
+    }
+
+    const float peak = std::max(std::abs(left), std::abs(right));
+    const float mix = std::clamp(settings.mix, 0.0f, 1.0f);
+    if (peak <= 1.0e-6f && envelopeDb_ <= -99.9f) {
+        envelopeDb_ = -120.0f;
+        if (peak == 0.0f)
+            return;
+        const float staticGain = 1.0f + (makeupLin_ - 1.0f) * mix;
+        left *= staticGain;
+        right *= staticGain;
+        return;
+    }
+
     const float dryL = left;
     const float dryR = right;
-    const float peak = std::max(std::abs(left), std::abs(right));
     const float detectorDb = linToDb(peak);
-    const float attack = std::max(0.1f, settings.attackMs) * 0.001f;
-    const float release = std::max(1.0f, settings.releaseMs) * 0.001f;
-    const float tau = detectorDb > envelopeDb_ ? attack : release;
-    const float coefficient = std::exp(-1.0f / (tau * static_cast<float>(sampleRate_)));
+    const float coefficient = detectorDb > envelopeDb_ ? attackCoeff_ : releaseCoeff_;
     envelopeDb_ = detectorDb + coefficient * (envelopeDb_ - detectorDb);
 
     const float threshold = std::clamp(settings.thresholdDb, -60.0f, 0.0f);
@@ -140,9 +206,7 @@ void StereoCompressor::process(float& left, float& right, const CompressorSettin
             reductionDb = -slope * knee * knee / (2.0f * kneeDb);
         }
     }
-    const float makeup = std::clamp(settings.makeupDb, 0.0f, 24.0f);
-    const float mix = std::clamp(settings.mix, 0.0f, 1.0f);
-    const float gain = dbToLin(reductionDb + makeup);
+    const float gain = reductionDb == 0.0f ? makeupLin_ : (dbToLin(reductionDb) * makeupLin_);
     left = dryL + (dryL * gain - dryL) * mix;
     right = dryR + (dryR * gain - dryR) * mix;
 }
@@ -158,7 +222,10 @@ void ThreeBandEq::reset() noexcept {
         band.z1L = band.z2L = band.z1R = band.z2R = 0.0;
         band.b0 = 1.0;
         band.b1 = band.b2 = band.a1 = band.a2 = 0.0;
+        band.lastTargetHz = -1.0f;
         band.initialized = false;
+        band.settled = false;
+        band.isUnity = true;
     });
 }
 
@@ -166,21 +233,39 @@ void ThreeBandEq::updateBand(Band& band, BandType type, float minHz, float maxHz
                              float targetHz, float targetDb) noexcept {
     const float clampedHz = std::clamp(std::isfinite(targetHz) ? targetHz : minHz,
                                        minHz, std::min(maxHz, static_cast<float>(sampleRate_ * 0.45)));
-    const float targetLogFreq = std::log(clampedHz);
     const float clampedDb = std::clamp(std::isfinite(targetDb) ? targetDb : 0.0f, -12.0f, 12.0f);
+    if (clampedHz != band.lastTargetHz) {
+        band.lastTargetHz = clampedHz;
+        band.lastTargetLogFreq = std::log(clampedHz);
+        band.settled = false;
+    }
+    const float targetLogFreq = band.lastTargetLogFreq;
     if (!band.initialized) {
         band.smoothedLogFreq = targetLogFreq;
         band.smoothedDb = clampedDb;
         band.initialized = true;
+        band.settled = false;
+    } else if (band.settled && std::abs(clampedDb - band.smoothedDb) <= 1.0e-5f) {
+        return;
+    } else {
+        band.settled = false;
+        band.smoothedLogFreq += glideCoeff_ * (targetLogFreq - band.smoothedLogFreq);
+        band.smoothedDb += glideCoeff_ * (clampedDb - band.smoothedDb);
+        if (std::abs(targetLogFreq - band.smoothedLogFreq) <= 1.0e-5f
+            && std::abs(clampedDb - band.smoothedDb) <= 1.0e-4f) {
+            band.smoothedLogFreq = targetLogFreq;
+            band.smoothedDb = clampedDb;
+            band.settled = true;
+        }
     }
-    band.smoothedLogFreq += glideCoeff_ * (targetLogFreq - band.smoothedLogFreq);
-    band.smoothedDb += glideCoeff_ * (clampedDb - band.smoothedDb);
 
     if (std::abs(band.smoothedDb) < 0.005f) {
         band.b0 = 1.0;
         band.b1 = band.b2 = band.a1 = band.a2 = 0.0;
+        band.isUnity = true;
         return;
     }
+    band.isUnity = false;
 
     const double freq = static_cast<double>(std::exp(band.smoothedLogFreq));
     const double omega = 2.0 * std::numbers::pi * std::clamp(freq / sampleRate_, 1.0e-5, 0.45);
@@ -190,36 +275,39 @@ void ThreeBandEq::updateBand(Band& band, BandType type, float minHz, float maxHz
 
     if (type == BandType::peak) {
         const double alpha = sn / (2.0 * 0.9);
-        const double a0 = 1.0 + alpha / amp;
-        band.b0 = (1.0 + alpha * amp) / a0;
-        band.b1 = (-2.0 * cs) / a0;
-        band.b2 = (1.0 - alpha * amp) / a0;
-        band.a1 = (-2.0 * cs) / a0;
-        band.a2 = (1.0 - alpha / amp) / a0;
+        const double invA0 = 1.0 / (1.0 + alpha / amp);
+        band.b0 = (1.0 + alpha * amp) * invA0;
+        band.b1 = (-2.0 * cs) * invA0;
+        band.b2 = (1.0 - alpha * amp) * invA0;
+        band.a1 = band.b1;
+        band.a2 = (1.0 - alpha / amp) * invA0;
         return;
     }
 
-    const double alpha = sn * 0.5 * std::sqrt(2.0);
+    const double alpha = sn * (0.5 * std::numbers::sqrt2);
     const double twoRootAmpAlpha = 2.0 * std::sqrt(amp) * alpha;
     if (type == BandType::lowShelf) {
-        const double a0 = (amp + 1.0) + (amp - 1.0) * cs + twoRootAmpAlpha;
-        band.b0 = (amp * ((amp + 1.0) - (amp - 1.0) * cs + twoRootAmpAlpha)) / a0;
-        band.b1 = (2.0 * amp * ((amp - 1.0) - (amp + 1.0) * cs)) / a0;
-        band.b2 = (amp * ((amp + 1.0) - (amp - 1.0) * cs - twoRootAmpAlpha)) / a0;
-        band.a1 = (-2.0 * ((amp - 1.0) + (amp + 1.0) * cs)) / a0;
-        band.a2 = ((amp + 1.0) + (amp - 1.0) * cs - twoRootAmpAlpha) / a0;
+        const double invA0 = 1.0 / ((amp + 1.0) + (amp - 1.0) * cs + twoRootAmpAlpha);
+        band.b0 = (amp * ((amp + 1.0) - (amp - 1.0) * cs + twoRootAmpAlpha)) * invA0;
+        band.b1 = (2.0 * amp * ((amp - 1.0) - (amp + 1.0) * cs)) * invA0;
+        band.b2 = (amp * ((amp + 1.0) - (amp - 1.0) * cs - twoRootAmpAlpha)) * invA0;
+        band.a1 = (-2.0 * ((amp - 1.0) + (amp + 1.0) * cs)) * invA0;
+        band.a2 = ((amp + 1.0) + (amp - 1.0) * cs - twoRootAmpAlpha) * invA0;
         return;
     }
 
-    const double a0 = (amp + 1.0) - (amp - 1.0) * cs + twoRootAmpAlpha;
-    band.b0 = (amp * ((amp + 1.0) + (amp - 1.0) * cs + twoRootAmpAlpha)) / a0;
-    band.b1 = (-2.0 * amp * ((amp - 1.0) + (amp + 1.0) * cs)) / a0;
-    band.b2 = (amp * ((amp + 1.0) + (amp - 1.0) * cs - twoRootAmpAlpha)) / a0;
-    band.a1 = (2.0 * ((amp - 1.0) - (amp + 1.0) * cs)) / a0;
-    band.a2 = ((amp + 1.0) - (amp - 1.0) * cs - twoRootAmpAlpha) / a0;
+    const double invA0 = 1.0 / ((amp + 1.0) - (amp - 1.0) * cs + twoRootAmpAlpha);
+    band.b0 = (amp * ((amp + 1.0) + (amp - 1.0) * cs + twoRootAmpAlpha)) * invA0;
+    band.b1 = (-2.0 * amp * ((amp - 1.0) + (amp + 1.0) * cs)) * invA0;
+    band.b2 = (amp * ((amp + 1.0) + (amp - 1.0) * cs - twoRootAmpAlpha)) * invA0;
+    band.a1 = (2.0 * ((amp - 1.0) - (amp + 1.0) * cs)) * invA0;
+    band.a2 = ((amp + 1.0) - (amp - 1.0) * cs - twoRootAmpAlpha) * invA0;
 }
 
 void ThreeBandEq::filterBand(Band& band, float& left, float& right) noexcept {
+    if (band.isUnity && band.z1L == 0.0 && band.z2L == 0.0 && band.z1R == 0.0 && band.z2R == 0.0)
+        return;
+
     const double xL = static_cast<double>(left);
     const double yL = band.b0 * xL + band.z1L;
     band.z1L = band.b1 * xL - band.a1 * yL + band.z2L;
@@ -244,6 +332,8 @@ void ThreeBandEq::process(float& left, float& right, const ThreeBandEqSettings& 
 
 void BrickwallLimiter::prepare(double sampleRate) {
     sampleRate_ = std::max(1000.0, sampleRate);
+    cachedCeilingDb_ = -100.0f;
+    cachedReleaseMs_ = -1.0f;
     reset();
 }
 
@@ -255,23 +345,33 @@ void BrickwallLimiter::process(float& left, float& right, const LimiterSettings&
     if (!settings.enabled)
         return;
 
-    const float ceiling = dbToLin(std::clamp(settings.ceilingDb, -24.0f, 0.0f));
+    const float clampedCeil = std::clamp(settings.ceilingDb, -24.0f, 0.0f);
+    if (clampedCeil != cachedCeilingDb_) {
+        cachedCeilingDb_ = clampedCeil;
+        ceiling_ = dbToLin(clampedCeil);
+    }
     const float peak = std::max(std::abs(left), std::abs(right));
-    const float requestedGain = peak > ceiling && peak > 1.0e-8f ? ceiling / peak : 1.0f;
+    if (peak <= ceiling_ && gain_ >= 0.999999f) {
+        gain_ = 1.0f;
+        return;
+    }
+
+    const float requestedGain = peak > ceiling_ && peak > 1.0e-8f ? ceiling_ / peak : 1.0f;
     if (requestedGain < gain_) {
-        // Instant attack is the safety stage; release is smoothed to avoid
-        // pumping between the closely spaced transients of a bounce pattern.
         gain_ = requestedGain;
     } else {
-        const float release = std::max(1.0f, settings.releaseMs) * 0.001f;
-        const float coefficient = std::exp(-1.0f / (release * static_cast<float>(sampleRate_)));
-        gain_ = 1.0f + coefficient * (gain_ - 1.0f);
+        if (settings.releaseMs != cachedReleaseMs_) {
+            cachedReleaseMs_ = settings.releaseMs;
+            const float release = std::max(1.0f, cachedReleaseMs_) * 0.001f;
+            releaseCoeff_ = std::exp(-1.0f / (release * static_cast<float>(sampleRate_)));
+        }
+        gain_ = 1.0f + releaseCoeff_ * (gain_ - 1.0f);
     }
     left *= gain_;
     right *= gain_;
     const float postPeak = std::max(std::abs(left), std::abs(right));
-    if (postPeak > ceiling && postPeak > 1.0e-8f) {
-        const float finalGain = ceiling / postPeak;
+    if (postPeak > ceiling_ && postPeak > 1.0e-8f) {
+        const float finalGain = ceiling_ / postPeak;
         left *= finalGain;
         right *= finalGain;
     }
