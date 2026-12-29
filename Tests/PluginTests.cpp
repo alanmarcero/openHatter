@@ -1067,7 +1067,7 @@ TEST_CASE("Native editor browses, previews and edits held and one-shot hats", "[
     capture("hat");
     auto* presets = dynamic_cast<juce::ComboBox*>(find(find, *editor, "Preset"));
     REQUIRE(presets != nullptr);
-    CHECK(presets->getRootMenu()->getNumItems() == 19);
+    CHECK(presets->getRootMenu()->getNumItems() == 10);
     presets->setSelectedId(openhatter::presets::kFactoryProgramCount, juce::sendNotificationSync);
     CHECK(processor.getCurrentProgram() == openhatter::presets::kFactoryProgramCount - 1);
     click("Next");
@@ -2199,14 +2199,14 @@ TEST_CASE("Expanded hat presets preserve old automation ranges and recall their 
     REQUIRE(source.getNumPrograms() == openhatter::presets::kFactoryProgramCount);
     REQUIRE(source.parameters.getParameter(openhatter::params::kPreset)->getNumSteps() == 56);
     REQUIRE(source.parameters.getParameter(openhatter::params::kNoiseType)->getNumSteps() == 8);
-    source.setCurrentProgram(128);
-    REQUIRE(source.getCurrentProgram() == 128);
-    const auto name = source.getProgramName(128);
+    source.setCurrentProgram(120);
+    REQUIRE(source.getCurrentProgram() == 120);
+    const auto name = source.getProgramName(120);
     juce::MemoryBlock state;
     source.getStateInformation(state);
     OpenHatterProcessor restored;
     restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    REQUIRE(restored.getCurrentProgram() == 128);
+    REQUIRE(restored.getCurrentProgram() == 120);
     REQUIRE(restored.presetDisplayName() == name);
 }
 

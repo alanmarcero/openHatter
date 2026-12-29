@@ -524,7 +524,7 @@ void OpenHatterProcessor::getStateInformation(juce::MemoryBlock& destData) {
     ab_.storeActive(captureSlotState());
     auto state = parameters.copyState();
     stripSlotExtras(state);
-    state.setProperty("preset_catalog_version", 7, nullptr);
+    state.setProperty("preset_catalog_version", 8, nullptr);
     state.setProperty("program", currentProgram_.load(), nullptr);
     state.setProperty("legacy_sound", hasLegacySound(), nullptr);
     state.setProperty("preset_edited", presetEdited_.load(), nullptr);
@@ -889,13 +889,13 @@ void OpenHatterProcessor::applyBinaryState(const void* data, int sizeInBytes, bo
             }
         });
     }
-    legacySound_.store(catalog != 7 || static_cast<bool>(state.getProperty("legacy_sound", false)));
+    legacySound_.store(catalog != 8 || static_cast<bool>(state.getProperty("legacy_sound", false)));
     restoreLockedParams(state.getProperty("locked_params", "").toString());
     const int maxProgram = static_cast<int>(openhatter::presets::factoryPresets().size()) - 1;
     const int savedProgram = state.hasProperty("program")
         ? std::clamp(static_cast<int>(state.getProperty("program")), 0, maxProgram)
         : readProgramIndexFromParameters();
-    currentProgram_ = catalog == 7 ? savedProgram : readProgramIndexFromParameters();
+    currentProgram_ = catalog == 8 ? savedProgram : readProgramIndexFromParameters();
     presetEdited_.store(static_cast<bool>(state.getProperty("preset_edited", false)));
 
     if (hadWav && wavBlock.getSize() > 0) {
@@ -928,7 +928,7 @@ void OpenHatterProcessor::applyBinaryState(const void* data, int sizeInBytes, bo
 juce::MemoryBlock OpenHatterProcessor::captureSlotState() {
     auto state = parameters.copyState();
     stripSlotExtras(state);
-    state.setProperty("preset_catalog_version", 7, nullptr);
+    state.setProperty("preset_catalog_version", 8, nullptr);
     state.setProperty("program", currentProgram_.load(), nullptr);
     state.setProperty("legacy_sound", hasLegacySound(), nullptr);
     state.setProperty("preset_edited", presetEdited_.load(), nullptr);

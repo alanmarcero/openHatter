@@ -1,5 +1,9 @@
 # Changelog
 
+## v4.12.0
+
+- Rebuilt the factory preset bank to 128 sample-calibrated hi-hats, rides, crashes, tambourines, shakers, and reverse risers emphasizing Club, Trance, Uplifting, and Psy styles across `Uplifting`, `Trance`, `Club`, `Psy`, `Progressive`, `Classic`, `Crash`, `Ride`, `Tamb & Shaker`, and `Reverse`, matched against real drum samples and exercising all 14 air models (`Crash Splash`, `Ride Bell`, `Tambourine`, `Cabasa`), `Color`/`Density`/`Grain` shaping, 5000 ms cymbal decay tails, and convex reverse-cymbal risers.
+
 ## v4.11.0
 
 - Extended `Air Attack` to 0-2500 ms with a convex reverse-cymbal vacuum riser law above 40 ms, upward spectral bloom, continuous modal shimmer feed during the swell, crest-aligned stick/thump impact, and post-attack one-shot release clamping so long reverse cymbals swell cleanly to peak.
