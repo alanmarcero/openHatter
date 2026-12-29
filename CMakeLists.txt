@@ -138,9 +138,11 @@ if(OH_BUILD_TESTS)
 
     if(OH_BUILD_PLUGIN)
         add_executable(openhatter_plugin_tests Tests/PluginTests.cpp Tests/SuiteTests.cpp)
-        target_include_directories(openhatter_plugin_tests PRIVATE Source/Plugin Source/Core Source/suite)
+        target_include_directories(openhatter_plugin_tests PRIVATE
+            Source/Plugin Source/Core Source/suite
+            $<TARGET_PROPERTY:OpenHatter,INCLUDE_DIRECTORIES>)
         target_compile_definitions(openhatter_plugin_tests PRIVATE $<TARGET_PROPERTY:OpenHatter,COMPILE_DEFINITIONS>)
-        target_link_libraries(openhatter_plugin_tests PRIVATE OpenHatter HatterAssets juce::juce_audio_utils Catch2::Catch2WithMain)
+        target_link_libraries(openhatter_plugin_tests PRIVATE OpenHatter Catch2::Catch2WithMain)
         catch_discover_tests(openhatter_plugin_tests)
     endif()
 endif()
