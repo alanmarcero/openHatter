@@ -91,9 +91,27 @@ struct LockMenuSpec {
         lockSubmenu.addItem(static_cast<int>(spec.itemParams.size()), param->getName(64), true, locked);
     });
     if (spec.itemParams.size() == 1) {
-        spec.menu.addItem(1, "Lock Param", true, processor.isParamLocked(spec.itemParams.front()));
+        const auto& singleId = spec.itemParams.front();
+        spec.menu.addItem(1, "Lock Param", true, processor.isParamLocked(singleId));
+        const bool learning = processor.midiCc.isLearning(singleId);
+        const int assigned = processor.midiCc.assignment(singleId);
+        spec.menu.addItem(5000, learning ? "Cancel MIDI Learn" : "MIDI Learn", true, learning);
+        if (assigned >= 0)
+            spec.menu.addItem(6000, "MIDI Unlearn (CC " + juce::String(assigned) + ")");
     } else if (!spec.itemParams.empty()) {
         spec.menu.addSubMenu("Lock Param", lockSubmenu);
+        juce::PopupMenu learnSubmenu;
+        juce::PopupMenu unlearnSubmenu;
+        std::ranges::for_each(std::views::iota(size_t{ 0 }, spec.itemParams.size()), [&](size_t index) {
+            const auto& id = spec.itemParams[index];
+            const auto name = processor.parameters.getParameter(id)->getName(64);
+            learnSubmenu.addItem(5000 + static_cast<int>(index), name, true, processor.midiCc.isLearning(id));
+            if (const int cc = processor.midiCc.assignment(id); cc >= 0)
+                unlearnSubmenu.addItem(6000 + static_cast<int>(index), name + " (CC " + juce::String(cc) + ")");
+        });
+        spec.menu.addSubMenu("MIDI Learn", learnSubmenu);
+        if (unlearnSubmenu.getNumItems() > 0)
+            spec.menu.addSubMenu("MIDI Unlearn", unlearnSubmenu);
     }
     constexpr int valFirstId = 20000;
     constexpr int valItemCount = 100;
@@ -112,7 +130,7 @@ struct LockMenuSpec {
     spec.valueItems.resize(spec.itemParams.size());
     std::ranges::for_each(std::views::iota(size_t{ 0 }, spec.itemParams.size()), [&](size_t index) {
         const auto& id = spec.itemParams[index];
-        const int firstId = 10000 + static_cast<int>(index) * 129;
+        const int firstId = 10001 + static_cast<int>(index) * 130;
         const int firstValId = valFirstId + static_cast<int>(index) * valItemCount;
         if (spec.itemParams.size() == 1) {
             processor.midiCc.addMenuItems(midiCc, id, firstId);
@@ -216,9 +234,29 @@ void OpenHatterEditor::ContextMouseListener::mouseDown(const juce::MouseEvent& e
             return;
         }
         if (result >= 10000) {
-            const auto index = static_cast<size_t>((result - 10000) / 129);
-            if (index < itemParams.size())
-                proc->midiCc.applyMenuItem(itemParams[index], result, 10000 + static_cast<int>(index) * 129);
+            const auto index = static_cast<size_t>((result - 10000) / 130);
+            if (index < itemParams.size()) {
+                juce::Component* anchor = safeTarget != nullptr ? safeTarget.getComponent() : safeRoot.getComponent();
+                proc->midiCc.applyMenuItem(itemParams[index], result, 10001 + static_cast<int>(index) * 130, anchor);
+            }
+            return;
+        }
+        if (result >= 6000) {
+            const auto index = static_cast<size_t>(result - 6000);
+            if (index < itemParams.size() && proc->midiCc.assignment(itemParams[index]) != -1) {
+                proc->midiCc.assignCc(itemParams[index], -1);
+                proc->updateHostDisplay(juce::AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+            }
+            return;
+        }
+        if (result >= 5000) {
+            const auto index = static_cast<size_t>(result - 5000);
+            if (index < itemParams.size()) {
+                const auto& id = itemParams[index];
+                if (proc->midiCc.isLearning(id)) { proc->midiCc.cancelLearn(); return; }
+                juce::Component* anchor = safeTarget != nullptr ? safeTarget.getComponent() : safeRoot.getComponent();
+                proc->midiCc.startLearn(id, anchor);
+            }
             return;
         }
         if (static_cast<size_t>(result) <= itemParams.size()) {
@@ -593,6 +631,11 @@ void OpenHatterEditor::filesDropped(const juce::StringArray& files, int, int) {
 
 void OpenHatterEditor::updateHoverInfo() {
     if (!hoverInfoBar_.isVisible()) return;
+    if (processor_.midiCc.isLearning()) {
+        hoverInfoBar_.setInfo(processor_.midiCc.learningDisplayName(), {}, -1, false, true,
+                              "Listening for incoming MIDI CC (Esc or click banner to cancel)");
+        return;
+    }
     auto* under = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
     if (under == nullptr || !isParentOf(under)) {
         hoverInfoBar_.clearInfo();
@@ -605,14 +648,18 @@ void OpenHatterEditor::updateHoverInfo() {
             const auto formatted = param->getText(param->convertTo0to1(val), 48);
             const int cc = processor_.midiCc.assignment(id);
             const bool locked = processor_.isParamLocked(id);
+            const bool learning = processor_.midiCc.isLearning(id);
             juce::String tip;
             if (auto* tc = dynamic_cast<juce::SettableTooltipClient*>(c)) tip = tc->getTooltip();
-            hoverInfoBar_.setInfo(param->getName(64), formatted, cc, locked, false, tip);
+            hoverInfoBar_.setInfo(param->getName(64), formatted, cc, locked, learning, tip);
             return;
         }
         if (auto* tc = dynamic_cast<juce::SettableTooltipClient*>(c); tc != nullptr && tc->getTooltip().isNotEmpty()) {
             const auto title = c->getTitle().isNotEmpty() ? c->getTitle() : c->getName();
-            hoverInfoBar_.setInfo(title, {}, -1, false, false, tc->getTooltip());
+            const auto actionId = c->getProperties().getWithDefault("midiActionId", "").toString();
+            const int cc = actionId.isNotEmpty() ? processor_.midiCc.actionAssignment(actionId) : -1;
+            const bool learning = actionId.isNotEmpty() && processor_.midiCc.isLearningAction(actionId);
+            hoverInfoBar_.setInfo(title, {}, cc, false, learning, tc->getTooltip());
             return;
         }
     }

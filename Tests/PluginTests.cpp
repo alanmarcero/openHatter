@@ -1971,20 +1971,24 @@ TEST_CASE("Every RangedAudioParameter can be locked, persists across state resto
     }
     REQUIRE(lockedValues.size() == static_cast<size_t>(processor.getParameters().size()));
 
-    // Verify unified right/alt-click menu has "Lock Param" with check state + MIDI CC + Value.
+    // Verify unified right/alt-click menu has "Lock Param" with check state + MIDI Learn + MIDI Unlearn + MIDI CC + Value.
     auto* firstParam = dynamic_cast<juce::RangedAudioParameter*>(processor.getParameters().getFirst());
     REQUIRE(firstParam != nullptr);
     processor.midiCc.assignCc(firstParam->getParameterID(), 127);
     const auto lockedMenu = hatEditor->buildLockMenuForParam(firstParam->getParameterID());
-    CHECK(lockedMenu.getNumItems() == 3);
+    CHECK(lockedMenu.getNumItems() == 5);
     juce::PopupMenu::MenuItemIterator it(lockedMenu);
     REQUIRE(it.next());
     CHECK(it.getItem().text == "Lock Param");
     CHECK(it.getItem().isTicked);
     REQUIRE(it.next());
+    CHECK(it.getItem().text == "MIDI Learn");
+    REQUIRE(it.next());
+    CHECK(it.getItem().text == "MIDI Unlearn (CC 127)");
+    REQUIRE(it.next());
     CHECK(it.getItem().text == "MIDI CC");
     REQUIRE(it.getItem().subMenu);
-    CHECK(it.getItem().subMenu->getNumItems() == 129);
+    CHECK(it.getItem().subMenu->getNumItems() == 130);
     juce::PopupMenu::MenuItemIterator cc(*it.getItem().subMenu);
     bool highestChecked = false;
     while (cc.next()) {
@@ -1995,6 +1999,23 @@ TEST_CASE("Every RangedAudioParameter can be locked, persists across state resto
     CHECK(it.getItem().text == "Value");
     REQUIRE(it.getItem().subMenu);
     CHECK(it.getItem().subMenu->getNumItems() > 0);
+
+    // Verify MIDI Learn captures CC 0-119 through processBlock while ignoring CC 120-127.
+    processor.prepareToPlay(48000.0, 128);
+    juce::AudioBuffer<float> learnAudio(2, 128);
+    processor.midiCc.startLearn(firstParam->getParameterID());
+    CHECK(processor.midiCc.isLearning(firstParam->getParameterID()));
+    juce::MidiBuffer stopMidi;
+    stopMidi.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 0);
+    processor.processBlock(learnAudio, stopMidi);
+    CHECK(processor.midiCc.isLearning(firstParam->getParameterID()));
+    juce::MidiBuffer learnMidi;
+    learnMidi.addEvent(juce::MidiMessage::controllerEvent(1, 74, 127), 0);
+    processor.processBlock(learnAudio, learnMidi);
+    CHECK_FALSE(processor.midiCc.isLearning());
+    CHECK(processor.midiCc.assignment(firstParam->getParameterID()) == 74);
+    CHECK(processor.midiCc.flushHostNotification());
+    processor.midiCc.assignCc(firstParam->getParameterID(), 127);
 
     // Verify all locks survive getStateInformation / setStateInformation.
     juce::MemoryBlock state;
@@ -2695,13 +2716,17 @@ TEST_CASE("Value submenu includes direct entry actions and 0.0 dB while Alt-drag
     REQUIRE(hatEditor != nullptr);
 
     const auto menu = hatEditor->buildLockMenuForParam(openhatter::params::kOutputGain);
-    CHECK(menu.getNumItems() == 3);
+    CHECK(menu.getNumItems() == 4);
     juce::PopupMenu::MenuItemIterator top(menu);
     const juce::PopupMenu* valueSub = nullptr;
+    bool hasMidiLearn = false;
     while (top.next()) {
+        if (top.getItem().text == "MIDI Learn")
+            hasMidiLearn = true;
         if (top.getItem().text == "Value")
             valueSub = top.getItem().subMenu.get();
     }
+    CHECK(hasMidiLearn);
     REQUIRE(valueSub != nullptr);
     juce::StringArray valueTexts;
     juce::PopupMenu::MenuItemIterator sub(*valueSub);
